@@ -43,8 +43,10 @@
 		categories,
 		paymentMethods,
 		today,
-		ready = $bindable(false),
-		problem = $bindable(null)
+		// No fallback values: the inbox binds these to entries that start out undefined, and Svelte
+		// throws on bind:x={undefined} when x has a fallback (props_invalid_value).
+		ready = $bindable(),
+		problem = $bindable()
 	}: {
 		item: Item;
 		categories: { id: string; name: string; icon: string | null }[];
