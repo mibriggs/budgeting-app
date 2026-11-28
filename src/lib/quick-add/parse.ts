@@ -384,31 +384,169 @@ function fromBankAlert(
 	};
 }
 
-/** "5.06 apple card snacks", "$12 lunch yesterday", "18.50 venmo dinner 11/18". */
-function fromShorthand(text: string, ctx: QuickAddContext): ParseResult {
-	let rest = ` ${text} `;
-	let date = ctx.today;
+// -------------------------------------------------------------------------------------------------
+// Dates in shorthand
 
-	// A date first, so "11/18" isn't read as an amount.
-	rest = rest.replace(/\b(yesterday|today)\b/i, (word) => {
-		if (word.toLowerCase() === 'yesterday') date = ctx.today.subtract({ days: 1 });
-		return ' ';
-	});
-	const slash = rest.match(/\s(\d{1,2})\/(\d{1,2})(?=[\s,;])/);
-	if (slash) {
-		try {
-			let d = Temporal.PlainDate.from(
-				{ year: ctx.today.year, month: Number(slash[1]), day: Number(slash[2]) },
-				{ overflow: 'reject' }
-			);
-			// A date later this year most likely means last year.
-			if (Temporal.PlainDate.compare(d, ctx.today) > 0) d = d.subtract({ years: 1 });
-			date = d;
-			rest = rest.replace(slash[0], ' ');
-		} catch {
-			// Not a real date: leave it in the text.
+const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+/** Short weekday names, only read after "on" or "last" ("sun" and "sat" are ordinary words too). */
+const WEEKDAY_SHORT: Record<string, number> = {
+	mon: 1,
+	tue: 2,
+	tues: 2,
+	wed: 3,
+	thu: 4,
+	thur: 4,
+	thurs: 4,
+	fri: 5,
+	sat: 6,
+	sun: 7
+};
+const MONTH_NAME = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?`;
+const ORDINAL = String.raw`(?:st|nd|rd|th)?`;
+/** Text that may end a date: whitespace or light punctuation. */
+const END = String.raw`(?=[\s,;.])`;
+
+/** A real calendar date, or null ("2/30"). */
+function realDate(year: number, month: number, day: number): PlainDate | null {
+	try {
+		return Temporal.PlainDate.from({ year, month, day }, { overflow: 'reject' });
+	} catch {
+		return null;
+	}
+}
+
+/** A month and day with no year: this year, or last year if that would be in the future. */
+function recentMonthDay(month: number, day: number, today: PlainDate): PlainDate | null {
+	const d = realDate(today.year, month, day);
+	if (!d) return realDate(today.year - 1, month, day); // Feb 29 in a non-leap year
+	return Temporal.PlainDate.compare(d, today) > 0 ? d.subtract({ years: 1 }) : d;
+}
+
+/** "26" → 2026; four-digit years pass through. */
+const fullYear = (y: string) => (y.length === 2 ? 2000 + Number(y) : Number(y));
+
+/** The most recent `weekday` (1 = Monday) on or before today; strictly before with `last`. */
+function pastWeekday(weekday: number, today: PlainDate, last: boolean): PlainDate {
+	let back = (today.dayOfWeek - weekday + 7) % 7;
+	if (back === 0 && last) back = 7;
+	return today.subtract({ days: back });
+}
+
+/**
+ * Patterns for a date in a typed note, tried in order. Each returns the date, or null when the
+ * text matched but isn't a real date (then it stays in the description). A leading "on" is
+ * part of each match so it doesn't end up in the name.
+ */
+const DATE_PATTERNS: {
+	re: RegExp;
+	read: (m: RegExpMatchArray, today: PlainDate) => PlainDate | null;
+}[] = [
+	// 2026-11-20
+	{
+		re: new RegExp(String.raw`\s(?:on\s+)?(\d{4})-(\d{1,2})-(\d{1,2})${END}`, 'i'),
+		read: (m) => realDate(Number(m[1]), Number(m[2]), Number(m[3]))
+	},
+	// 11/20/2025, 11/20/25, 11-20-2025
+	{
+		re: new RegExp(String.raw`\s(?:on\s+)?(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})${END}`, 'i'),
+		read: (m) => realDate(fullYear(m[3]), Number(m[1]), Number(m[2]))
+	},
+	// 11/20
+	{
+		re: new RegExp(String.raw`\s(?:on\s+)?(\d{1,2})/(\d{1,2})${END}`, 'i'),
+		read: (m, today) => recentMonthDay(Number(m[1]), Number(m[2]), today)
+	},
+	// Nov 20, Nov 20th, November 20, 2025
+	{
+		re: new RegExp(
+			String.raw`\s(?:on\s+)?${MONTH_NAME}\s+(\d{1,2})${ORDINAL}(?:,?\s+(\d{4}))?${END}`,
+			'i'
+		),
+		read: (m, today) => {
+			const month = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1;
+			return m[3]
+				? realDate(Number(m[3]), month, Number(m[2]))
+				: recentMonthDay(month, Number(m[2]), today);
+		}
+	},
+	// 20 Nov, 20th November 2025
+	{
+		re: new RegExp(
+			String.raw`\s(?:on\s+)?(?:the\s+)?(\d{1,2})${ORDINAL}\s+(?:of\s+)?${MONTH_NAME}(?:,?\s+(\d{4}))?${END}`,
+			'i'
+		),
+		read: (m, today) => {
+			const month = MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1;
+			return m[3]
+				? realDate(Number(m[3]), month, Number(m[1]))
+				: recentMonthDay(month, Number(m[1]), today);
+		}
+	},
+	// the 20th: this month, or last month if that's still ahead
+	{
+		re: new RegExp(String.raw`\s(?:on\s+)?the\s+(\d{1,2})(?:st|nd|rd|th)${END}`, 'i'),
+		read: (m, today) => {
+			const day = Number(m[1]);
+			const d = realDate(today.year, today.month, day);
+			if (d && Temporal.PlainDate.compare(d, today) <= 0) return d;
+			const prev = today.subtract({ months: 1 });
+			return realDate(prev.year, prev.month, day);
+		}
+	},
+	// day before yesterday
+	{
+		re: new RegExp(String.raw`\s(?:the\s+)?day before yesterday${END}`, 'i'),
+		read: (_, today) => today.subtract({ days: 2 })
+	},
+	// yesterday, today
+	{
+		re: new RegExp(String.raw`\s(yesterday|today|tonight|this morning)${END}`, 'i'),
+		read: (m, today) => (m[1].toLowerCase() === 'yesterday' ? today.subtract({ days: 1 }) : today)
+	},
+	// 3 days ago, a week ago, 2 weeks ago
+	{
+		re: new RegExp(String.raw`\s(\d{1,2}|an?)\s+(day|week)s?\s+ago${END}`, 'i'),
+		read: (m, today) => {
+			const n = /^an?$/i.test(m[1]) ? 1 : Number(m[1]);
+			return today.subtract({ days: m[2].toLowerCase() === 'week' ? n * 7 : n });
+		}
+	},
+	// last friday, on fri, monday
+	{
+		re: new RegExp(
+			String.raw`\s(?:(on|last)\s+)?(${WEEKDAYS.join('|')}|${Object.keys(WEEKDAY_SHORT).join('|')})${END}`,
+			'i'
+		),
+		read: (m, today) => {
+			const word = m[2].toLowerCase();
+			const full = WEEKDAYS.indexOf(word) + 1;
+			// A short name with nothing before it ("sun chips") isn't a date.
+			if (!full && !m[1]) return null;
+			return pastWeekday(full || WEEKDAY_SHORT[word], today, m[1]?.toLowerCase() === 'last');
 		}
 	}
+];
+
+/**
+ * Finds a date in a typed note and takes it out of the text. `text` should start and end with a
+ * space. Returns null for `date` when there's none.
+ */
+export function takeDate(text: string, today: PlainDate): { date: PlainDate | null; rest: string } {
+	for (const { re, read } of DATE_PATTERNS) {
+		const m = text.match(re);
+		if (!m) continue;
+		const date = read(m, today);
+		if (date) return { date, rest: text.replace(m[0], ' ') };
+	}
+	return { date: null, rest: text };
+}
+
+/** "5.06 apple card snacks", "$12 lunch yesterday", "18.50 venmo dinner 11/18". */
+function fromShorthand(text: string, ctx: QuickAddContext): ParseResult {
+	// A date first, so "11/18" or "nov 20" isn't read as an amount. No date means today.
+	const taken = takeDate(` ${text} `, ctx.today);
+	let rest = taken.rest;
+	const date = taken.date ?? ctx.today;
 
 	// The amount: "$5", "5.06", else the first plain number.
 	const money =

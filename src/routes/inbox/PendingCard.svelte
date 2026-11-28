@@ -42,12 +42,18 @@
 		item,
 		categories,
 		paymentMethods,
-		today
+		today,
+		ready = $bindable(false),
+		problem = $bindable(null)
 	}: {
 		item: Item;
 		categories: { id: string; name: string; icon: string | null }[];
 		paymentMethods: PaymentMethodOption[];
 		today: PlainDate;
+		/** Out: whether this card can be added as it stands (for the inbox's Add all). */
+		ready?: boolean;
+		/** Why adding failed; the inbox sets it when Add all couldn't add this one. */
+		problem?: string | null;
 	} = $props();
 
 	// The card's own editable copy of the item. Nothing is saved until Add expense.
@@ -68,10 +74,20 @@
 	// svelte-ignore state_referenced_locally
 	let showMessage = $state(item.status === 'failed');
 	let busy = $state(false);
-	let problem = $state<string | null>(null);
 
 	const method = $derived(paymentMethods.find((m) => m.id === fields.paymentMethodId));
 	const amountCents = $derived(parseAmount(fields.amount));
+	// Everything its Add expense button needs; Add all only takes cards that are ready.
+	$effect(() => {
+		ready =
+			item.status !== 'reading' &&
+			isExpense &&
+			!busy &&
+			!!fields.categoryId &&
+			!!fields.name.trim() &&
+			amountCents !== null &&
+			parseDate(fields.date) !== null;
+	});
 	/** Categories with the suggested one first. */
 	const ordered = $derived.by(() => {
 		const first = categories.find((c) => c.id === item.categoryId);

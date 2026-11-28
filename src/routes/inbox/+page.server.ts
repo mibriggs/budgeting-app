@@ -43,6 +43,9 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 	};
 };
 
+/** Most items one "Add all" may add. */
+const MAX_ADD_ALL = 100;
+
 const text = (form: FormData, key: string) => {
 	const value = form.get(key);
 	return typeof value === 'string' ? value : '';
@@ -62,6 +65,43 @@ export const actions: Actions = {
 		});
 		if ('error' in result) return fail(400, { error: result.error });
 		return { added: result.name };
+	},
+
+	/**
+	 * Adds several inbox items at once ("Add all"), each with its fields as shown on its card.
+	 * `items` is a JSON array of { id, name, amount, date, categoryId, paymentMethodId }. Each is
+	 * checked like a single add; ones that fail stay in the inbox and come back in `failed`.
+	 */
+	addAll: async ({ locals, request }) => {
+		if (!locals.user) error(401, 'Not signed in');
+		const form = await request.formData();
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(text(form, 'items'));
+		} catch {
+			return fail(400, { error: 'Something went wrong. Please try again.' });
+		}
+		if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > MAX_ADD_ALL)
+			return fail(400, { error: 'Something went wrong. Please try again.' });
+
+		const str = (o: Record<string, unknown>, key: string) =>
+			typeof o[key] === 'string' ? o[key] : '';
+		let added = 0;
+		const failed: { id: string; error: string }[] = [];
+		for (const raw of parsed) {
+			const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+			const id = str(o, 'id');
+			const result = await addPendingAsExpense(locals.user.id, id, {
+				name: str(o, 'name'),
+				amount: str(o, 'amount'),
+				date: str(o, 'date'),
+				categoryId: str(o, 'categoryId'),
+				paymentMethodId: str(o, 'paymentMethodId')
+			});
+			if ('error' in result) failed.push({ id, error: result.error ?? 'Something went wrong.' });
+			else added++;
+		}
+		return { addedCount: added, failed };
 	},
 
 	/** Removes an inbox item without adding anything. */
