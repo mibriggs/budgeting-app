@@ -50,20 +50,29 @@ export const load: PageServerLoad = async ({ locals }) => {
 		status: overallStatus(summarizeBudgets(budgets, spentById, todayForUser))
 	};
 
-	// Recurring: active ones (not paused, not ended), their monthly cost, and the next charge.
+	// Recurring: active ones (not paused, not ended), their monthly cost (expenses) or amount
+	// (income), and the next charge or deposit.
 	let monthlyCents = 0;
+	let monthlyIncomeCents = 0;
 	let active = 0;
-	let next: { name: string; amountCents: number; date: typeof todayForUser } | null = null;
+	let next: {
+		name: string;
+		amountCents: number;
+		date: typeof todayForUser;
+		kind: 'expense' | 'income';
+	} | null = null;
 	for (const item of recurring) {
 		if (item.paused) continue;
 		const date = upcoming(item.cadences, todayForUser, 1, item.endDate)[0]?.date;
 		if (!date) continue;
 		active++;
-		monthlyCents += Math.round(
+		const perMonth = Math.round(
 			item.cadences.reduce((sum, c) => sum + chargesPerMonth(c), 0) * item.amountCents
 		);
+		if (item.kind === 'expense') monthlyCents += perMonth;
+		else monthlyIncomeCents += perMonth;
 		if (!next || date.until(next.date).days > 0)
-			next = { name: item.name, amountCents: item.amountCents, date };
+			next = { name: item.name, amountCents: item.amountCents, date, kind: item.kind };
 	}
 
 	// Payment methods: how many besides the built-in Cash, and the next credit card payment due.
@@ -78,7 +87,13 @@ export const load: PageServerLoad = async ({ locals }) => {
 		today: todayForUser,
 		payments: { count: methods.filter((m) => m.kind !== 'cash').length, nextDue },
 		budgets: budgetSummary,
-		recurring: { active, inactive: recurring.length - active, monthlyCents, next },
+		recurring: {
+			active,
+			inactive: recurring.length - active,
+			monthlyCents,
+			monthlyIncomeCents,
+			next
+		},
 		categories: { expense: expenseCategories.length, income: incomeCategories.length },
 		// Endpoints let the page tell whether this browser is one of them ("On for this device").
 		notifications: { configured: pushConfigured, endpoints: devices.map((d) => d.endpoint) },

@@ -233,8 +233,8 @@
 				>
 					<Repeat class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
 					<span>
-						Added by your recurring “{editing.recurringName}”. Changes here only affect this charge,
-						not future ones.
+						Added by your recurring “{editing.recurringName}”. Changes here only affect this
+						{kind === 'expense' ? 'charge' : 'deposit'}, not future ones.
 					</span>
 				</p>
 			{/if}

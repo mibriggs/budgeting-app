@@ -9,6 +9,8 @@ import {
 	incomeCategory,
 	paymentMethod,
 	recurringExpense,
+	recurringIncome,
+	recurringIncomeSchedule,
 	recurringSchedule
 } from '#lib/server/db/schema.ts';
 
@@ -63,11 +65,14 @@ export function listIncome(userId: string, { from, to }: Range) {
 			paymentMethodName: sql<string | null>`NULL`,
 			paymentMethodLast4: sql<string | null>`NULL`,
 			paymentMethodId: sql<string | null>`NULL`,
-			recurringName: sql<string | null>`NULL`,
+			// Set when a recurring income added this deposit (its name, e.g. "Paycheck").
+			recurringName: recurringIncome.name,
 			createdAt: income.createdAt
 		})
 		.from(income)
 		.innerJoin(incomeCategory, eq(income.categoryId, incomeCategory.id))
+		.leftJoin(recurringIncomeSchedule, eq(income.recurringScheduleId, recurringIncomeSchedule.id))
+		.leftJoin(recurringIncome, eq(recurringIncomeSchedule.recurringIncomeId, recurringIncome.id))
 		.where(and(eq(income.userId, userId), between(income.receivedDate, from, to)))
 		.orderBy(desc(income.receivedDate), desc(income.createdAt));
 }

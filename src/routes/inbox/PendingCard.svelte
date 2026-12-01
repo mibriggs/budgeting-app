@@ -16,10 +16,11 @@
 	import X from '@lucide/svelte/icons/x';
 	import { toast } from 'svelte-sonner';
 	import { enhance } from '$app/forms';
+	import DatePicker from '#lib/components/DatePicker.svelte';
 	import PaymentMethodIcon from '#lib/components/PaymentMethodIcon.svelte';
 	import { categoryIcon } from '#lib/category-icons.ts';
 	import { formatDate } from '#lib/date-range.ts';
-	import type { PlainDate } from '#lib/dates.ts';
+	import { Temporal, type PlainDate } from '#lib/dates.ts';
 	import { formatCents } from '#lib/money.ts';
 	import { last4Label, type PaymentMethodOption } from '#lib/payment-methods.ts';
 	import { parseAmount, parseDate } from '#lib/transaction-input.ts';
@@ -122,6 +123,13 @@
 	const input =
 		'w-full rounded-md border-gray-300 bg-white text-sm text-gray-900 focus:border-gray-500 focus:ring-gray-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100';
 	const fieldLabel = 'text-xs font-medium';
+	// Same range as the add dialog: 1940 to the end of next year.
+	const DATE_MIN = Temporal.PlainDate.from('1940-01-01');
+	const DATE_MAX = Temporal.PlainDate.from({
+		year: new Date().getFullYear() + 1,
+		month: 12,
+		day: 31
+	});
 	const chip = 'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition';
 	const chipOff = 'border-gray-300 hover:bg-gray-100 dark:border-gray-700 dark:hover:bg-gray-800';
 	const chipOn =
@@ -230,10 +238,17 @@
 							bind:value={fields.amount}
 						/>
 					</label>
-					<label class="flex flex-col gap-1 {fieldLabel}">
-						Date
-						<input class={input} name="date" type="date" bind:value={fields.date} />
-					</label>
+					<div class="flex flex-col gap-1">
+						<span id="date-label-{item.id}" class={fieldLabel}>Date</span>
+						<!-- DatePicker isn't a form field, so the date goes with the form from here. -->
+						<input type="hidden" name="date" value={fields.date} />
+						<DatePicker
+							bind:value={() => parseDate(fields.date), (d) => (fields.date = d?.toString() ?? '')}
+							labelledby="date-label-{item.id}"
+							min={DATE_MIN}
+							max={DATE_MAX}
+						/>
+					</div>
 				</div>
 			{:else}
 				<input type="hidden" name="name" value={fields.name} />

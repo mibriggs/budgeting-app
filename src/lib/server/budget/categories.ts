@@ -37,7 +37,7 @@ export async function isActiveCategory(userId: string, kind: TransactionKind, ca
 
 /**
  * All of a user's categories of one kind for the Categories page: active ones in their order,
- * then archived ones by name, each with how many entries and recurring expenses use it.
+ * then archived ones by name, each with how many entries and recurring items use it.
  */
 export async function listCategoriesForSettings(userId: string, kind: TransactionKind) {
 	const table = tables[kind];
@@ -46,13 +46,15 @@ export async function listCategoriesForSettings(userId: string, kind: Transactio
 	const uses = sql<number>`(
 		select count(*) from ${sql.raw(kind)} e where e.category_id = ${sql.raw(`${kind}_category`)}.id
 	)`;
-	// Only expenses repeat. A category a recurring expense uses can't be deleted either.
+	// A category a recurring expense or income uses can't be deleted either.
 	const recurring =
 		kind === 'expense'
 			? sql<number>`(
 				select count(*) from recurring_expense r where r.category_id = expense_category.id
 			)`
-			: sql<number>`0`;
+			: sql<number>`(
+				select count(*) from recurring_income r where r.category_id = income_category.id
+			)`;
 	const rows = await db
 		.select({
 			id: table.id,
@@ -71,7 +73,7 @@ export async function listCategoriesForSettings(userId: string, kind: Transactio
 	};
 }
 
-/** Has entries or recurring expenses, so it can only be archived, not deleted. */
+/** Has entries or recurring items, so it can only be archived, not deleted. */
 const inUse = (c: { uses: number; recurring: number }) => c.uses + c.recurring > 0;
 
 export type SettingsCategory = Awaited<

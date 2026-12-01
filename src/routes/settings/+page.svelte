@@ -173,8 +173,8 @@
 	{#if data.recurring.active === 0}
 		<span class="text-sm text-gray-500 dark:text-gray-400">
 			{data.recurring.inactive > 0
-				? `${plural(data.recurring.inactive, 'recurring expense')} paused or ended.`
-				: 'Nothing recurring yet. Add rent, subscriptions and other repeat charges.'}
+				? `${plural(data.recurring.inactive, 'recurring item')} paused or ended.`
+				: 'Nothing recurring yet. Add rent, subscriptions, paychecks and anything else that repeats.'}
 		</span>
 	{:else}
 		<span class="flex flex-col gap-1">
@@ -184,11 +184,18 @@
 				<span class="font-semibold tabular-nums"
 					>{formatCentsWhole(data.recurring.monthlyCents)}</span
 				>
+				out{#if data.recurring.monthlyIncomeCents > 0}, <span
+						class="font-semibold text-green-700 tabular-nums dark:text-green-400"
+						>{formatCentsWhole(data.recurring.monthlyIncomeCents)}</span
+					>
+					in{/if}
 				a month · {data.recurring.active} active
 			</span>
 			{#if data.recurring.next}
 				<span class="text-xs text-gray-500 dark:text-gray-400">
-					Next: {data.recurring.next.name}, {formatCents(data.recurring.next.amountCents)}
+					Next: {data.recurring.next.name}, {data.recurring.next.kind === 'income'
+						? '+'
+						: ''}{formatCents(data.recurring.next.amountCents)}
 					{whenLabel(data.recurring.next.date)}
 				</span>
 			{/if}

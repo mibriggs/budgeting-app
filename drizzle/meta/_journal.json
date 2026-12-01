@@ -141,6 +141,13 @@
       "when": 1795406425068,
       "tag": "0019_quick_add_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796103576614,
+      "tag": "0020_recurring_income",
+      "breakpoints": true
     }
   ]
 }

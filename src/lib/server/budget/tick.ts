@@ -1,5 +1,5 @@
 // The scheduled tick (POST /api/cron/recurring, called every few minutes by cron-job.org):
-// creates every user's due recurring charges and sends the day-before and day-of reminders at
+// creates every user's due recurring charges and income deposits and sends the day-before and day-of reminders at
 // each item's reminder time, in each user's own time zone, plus credit card due-date reminders
 // (card-reminders.ts).
 //
@@ -11,17 +11,21 @@
 //   sent, and only the call that claimed it sends it;
 // - a reminder whose time has passed today is still sent by a later tick (late, not lost).
 
-import { eq, isNull } from 'drizzle-orm';
+import { eq, isNull, sql } from 'drizzle-orm';
 import { Temporal, type PlainDate } from '#lib/dates.ts';
 import { monthRangeParams } from '#lib/date-range.ts';
 import { formatCents, formatCentsWhole } from '#lib/money.ts';
 import { isOccurrence } from '#lib/recurring-schedule.ts';
 import { db } from '#lib/server/db/index.ts';
+import type { RecurringKind } from '#lib/recurring-input.ts';
 import {
-	expense,
 	expenseCategory,
+	incomeCategory,
+	incomeReminderSent,
 	paymentMethod,
 	recurringExpense,
+	recurringIncome,
+	recurringIncomeSchedule,
 	recurringSchedule,
 	reminderSent,
 	user
@@ -30,7 +34,7 @@ import { notifyMany, pushConfigured, type PushPayload } from '#lib/server/push.t
 import { cardReminderMessages } from './card-reminders.ts';
 import { spendingByCategory } from './dashboard.ts';
 import { listBudgets } from './limits.ts';
-import { planCharges } from './recurring.ts';
+import { chargeWrites, planCharges } from './recurring.ts';
 
 type Kind = 'day-before' | 'day-of';
 
@@ -43,8 +47,9 @@ export type TickResult = {
 };
 
 export async function runTick(now: Temporal.Instant = Temporal.Now.instant()): Promise<TickResult> {
-	// 1. One read: every active cadence, with its item, owner's time zone and category name.
-	const rows = await readRows();
+	// 1. Two reads: every active cadence (expense and income), with its item, owner's time zone
+	// and category name.
+	const [rows, incomeRows] = await Promise.all([readRows(), readIncomeRows()]);
 
 	// "Now" in each user's zone (users without one use the server's, like the page loads do).
 	const fallbackZone = Temporal.Now.timeZoneId();
@@ -63,21 +68,17 @@ export async function runTick(now: Temporal.Instant = Temporal.Now.instant()): P
 		return zoned;
 	};
 
-	// 2. Charges: plan in memory, write in one batch (before reminders, so "added" is true).
-	const { charges, progress } = planCharges(rows, (r) => nowFor(r.timezone).toPlainDate());
-	if (charges.length > 0) {
-		await db.batch([
-			db.insert(expense).values(charges).onConflictDoNothing(),
-			...progress.map((p) =>
-				db
-					.update(recurringSchedule)
-					.set({ generatedThrough: p.through })
-					.where(eq(recurringSchedule.id, p.scheduleId))
-			)
-		]);
+	// 2. Entries: plan in memory, write in one batch (before reminders, so "added" is true).
+	const localToday = (r: { timezone: string | null }) => nowFor(r.timezone).toPlainDate();
+	const expensePlan = planCharges(rows, localToday);
+	const incomePlan = planCharges(incomeRows, localToday);
+	const writes = [...chargeWrites('expense', expensePlan), ...chargeWrites('income', incomePlan)];
+	if (writes.length > 0) {
+		const [first, ...rest] = writes;
+		await db.batch([first, ...rest]);
 	}
 	const result: TickResult = {
-		charges: charges.length,
+		charges: expensePlan.charges.length + incomePlan.charges.length,
 		reminders: 0,
 		sent: 0,
 		failed: 0,
@@ -88,7 +89,8 @@ export async function runTick(now: Temporal.Instant = Temporal.Now.instant()): P
 	// 3. Reminders due now: recurring charges and credit card payments (card-reminders.ts),
 	// all sent together in parallel.
 	const messages = [
-		...(await recurringMessages(rows, nowFor)),
+		...(await recurringMessages('expense', rows, nowFor)),
+		...(await recurringMessages('income', incomeRows, nowFor)),
 		...(await cardReminderMessages(nowFor))
 	];
 	result.reminders = messages.length;
@@ -99,8 +101,12 @@ export async function runTick(now: Temporal.Instant = Temporal.Now.instant()): P
 
 type Row = Awaited<ReturnType<typeof readRows>>[number];
 
-/** Claims the recurring reminders due now (day before / day of) and returns their messages. */
+/**
+ * Claims the recurring reminders of one kind due now (day before / day of) and returns their
+ * messages.
+ */
 async function recurringMessages(
+	kind: RecurringKind,
 	rows: Row[],
 	nowFor: (timezone: string | null) => Temporal.ZonedDateTime
 ): Promise<{ userId: string; payload: PushPayload }[]> {
@@ -120,22 +126,35 @@ async function recurringMessages(
 	if (due.length === 0) return [];
 
 	// Claim them in one insert; keep only the ones this call claimed.
-	const claimed = await db
-		.insert(reminderSent)
-		.values(
-			due.map((d) => ({ scheduleId: d.row.scheduleId, occurrenceDate: d.date, kind: d.kind }))
-		)
-		.onConflictDoNothing()
-		.returning({
-			scheduleId: reminderSent.scheduleId,
-			occurrenceDate: reminderSent.occurrenceDate,
-			kind: reminderSent.kind
-		});
+	const claims = due.map((d) => ({
+		scheduleId: d.row.scheduleId,
+		occurrenceDate: d.date,
+		kind: d.kind
+	}));
+	const claimed =
+		kind === 'expense'
+			? await db.insert(reminderSent).values(claims).onConflictDoNothing().returning({
+					scheduleId: reminderSent.scheduleId,
+					occurrenceDate: reminderSent.occurrenceDate,
+					kind: reminderSent.kind
+				})
+			: await db.insert(incomeReminderSent).values(claims).onConflictDoNothing().returning({
+					scheduleId: incomeReminderSent.scheduleId,
+					occurrenceDate: incomeReminderSent.occurrenceDate,
+					kind: incomeReminderSent.kind
+				});
 	const key = (scheduleId: string, date: PlainDate, kind: string) =>
 		`${scheduleId}|${date.toString()}|${kind}`;
 	const mine = new Set(claimed.map((c) => key(c.scheduleId, c.occurrenceDate, c.kind)));
 	const toSend = due.filter((d) => mine.has(key(d.row.scheduleId, d.date, d.kind)));
 	if (toSend.length === 0) return [];
+
+	// Income has no budget to report.
+	if (kind === 'income')
+		return toSend.map(({ row, kind: when, date, today }) => ({
+			userId: row.userId,
+			payload: incomePayload(row, when, date, today)
+		}));
 
 	// Budget left this month, only for users with a day-of reminder (all fetched at once).
 	const budgetUsers = [
@@ -171,6 +190,43 @@ async function recurringMessages(
 	}));
 }
 
+/** Where a reminder opens: the transactions page for the month of `date`. */
+function transactionsUrl(date: PlainDate, today: PlainDate) {
+	const params = new URLSearchParams(
+		Object.entries(monthRangeParams(date, today)).filter(
+			(e): e is [string, string] => e[1] !== null
+		)
+	);
+	return `/transactions${params.size > 0 ? `?${params}` : ''}`;
+}
+
+/** The notification for one recurring income reminder. */
+function incomePayload(
+	row: { scheduleId: string; name: string; amountCents: number; categoryName: string },
+	kind: Kind,
+	date: PlainDate,
+	today: PlainDate
+): PushPayload {
+	const amount = formatCents(row.amountCents);
+	const url = transactionsUrl(date, today);
+	// Same tag for both reminders of one deposit, so the day-of one replaces the day-before one.
+	const tag = `recurring-income-${row.scheduleId}-${date.toString()}`;
+	if (kind === 'day-before')
+		return {
+			title: 'Upcoming Income',
+			body: `${row.name} — ${amount} will be added tomorrow.`,
+			url,
+			tag
+		};
+	const sentence = `${row.name} — ${amount} was added to ${row.categoryName}`;
+	return {
+		title: 'Income Added',
+		body: sentence.endsWith('.') ? sentence : `${sentence}.`,
+		url,
+		tag
+	};
+}
+
 /** The notification for one reminder (wording decided in future-plans, "Reminder wording"). */
 function reminderPayload(
 	row: {
@@ -187,12 +243,7 @@ function reminderPayload(
 	leftCents: number | undefined
 ): PushPayload {
 	const amount = formatCents(row.amountCents);
-	const params = new URLSearchParams(
-		Object.entries(monthRangeParams(date, today)).filter(
-			(e): e is [string, string] => e[1] !== null
-		)
-	);
-	const url = `/transactions${params.size > 0 ? `?${params}` : ''}`;
+	const url = transactionsUrl(date, today);
 	// Same tag for both reminders of one charge, so the day-of one replaces the day-before one.
 	const tag = `recurring-${row.scheduleId}-${date.toString()}`;
 	if (kind === 'day-before')
@@ -253,4 +304,32 @@ function readRows() {
 		.innerJoin(expenseCategory, eq(expenseCategory.id, recurringExpense.categoryId))
 		.leftJoin(paymentMethod, eq(paymentMethod.id, recurringExpense.paymentMethodId))
 		.where(isNull(recurringExpense.pausedAt));
+}
+
+/** Every active recurring income cadence, in the same shape as readRows (no payment method). */
+function readIncomeRows() {
+	return db
+		.select({
+			scheduleId: recurringIncomeSchedule.id,
+			userId: recurringIncome.userId,
+			categoryId: recurringIncome.categoryId,
+			categoryName: incomeCategory.name,
+			name: recurringIncome.name,
+			amountCents: recurringIncome.amountCents,
+			startDate: recurringIncomeSchedule.startDate,
+			count: recurringIncomeSchedule.intervalCount,
+			unit: recurringIncomeSchedule.intervalUnit,
+			endDate: recurringIncome.endDate,
+			generatedThrough: recurringIncomeSchedule.generatedThrough,
+			remindAtMinutes: recurringIncome.remindAtMinutes,
+			paymentMethodId: sql<string | null>`NULL`,
+			paymentMethodName: sql<string | null>`NULL`,
+			paymentMethodLast4: sql<string | null>`NULL`,
+			timezone: user.timezone
+		})
+		.from(recurringIncomeSchedule)
+		.innerJoin(recurringIncome, eq(recurringIncomeSchedule.recurringIncomeId, recurringIncome.id))
+		.innerJoin(user, eq(user.id, recurringIncome.userId))
+		.innerJoin(incomeCategory, eq(incomeCategory.id, recurringIncome.categoryId))
+		.where(isNull(recurringIncome.pausedAt));
 }

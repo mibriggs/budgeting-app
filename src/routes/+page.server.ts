@@ -131,7 +131,11 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 			flowRange,
 			cards,
 			recent: recent.map((row) => ({ ...row, kind: 'expense' as const })),
-			upcoming: upcomingCharges(recurring, todayForUser),
+			// Payments only: recurring income isn't a payment.
+			upcoming: upcomingCharges(
+				recurring.filter((item) => item.kind === 'expense'),
+				todayForUser
+			),
 			budgets: summarizeBudgets(
 				limits,
 				new Map(byCategory.map((row) => [row.id, row.cents])),

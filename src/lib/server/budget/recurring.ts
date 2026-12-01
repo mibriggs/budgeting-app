@@ -1,22 +1,31 @@
-// Recurring expenses: listing and saving them (Settings → Recurring), and creating their charges
-// as ordinary expenses once they're due. Date rules live in src/lib/recurring-schedule.ts.
+// Recurring expenses and income: listing and saving them (Settings → Recurring), and creating
+// their charges and deposits as ordinary expenses / income once they're due. Date rules live in
+// src/lib/recurring-schedule.ts.
 //
-// Charges are created by generateDueCharges(), which runs when the home, transactions and
-// recurring pages load (and, later, from a scheduled job). It's safe to run any number of times
-// at once: a unique index on (recurring_schedule_id, occurrence_date) means a charge is only
-// ever inserted once, and each cadence's generated_through only moves forward.
+// The two kinds live in parallel tables (recurring_expense + recurring_schedule, and
+// recurring_income + recurring_income_schedule; see budget.schema.ts for why) but follow the
+// same rules, so the logic here is shared and only the queries pick a table.
+//
+// Entries are created by generateDueCharges(), which runs when the home, transactions and
+// recurring pages load, and from the scheduled tick (tick.ts). It's safe to run any number of
+// times at once: a unique index on (recurring_schedule_id, occurrence_date) means an entry is
+// only ever inserted once, and each cadence's generated_through only moves forward.
 
 import { and, asc, eq, inArray, isNull, lt, or } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import type { PlainDate } from '#lib/dates.ts';
-import type { RecurringInput } from '#lib/recurring-input.ts';
+import type { RecurringInput, RecurringKind } from '#lib/recurring-input.ts';
 import { occurrencesBetween, type IntervalUnit } from '#lib/recurring-schedule.ts';
 import { db } from '#lib/server/db/index.ts';
 import {
 	expense,
 	expenseCategory,
+	income,
+	incomeCategory,
 	paymentMethod,
 	recurringExpense,
+	recurringIncome,
+	recurringIncomeSchedule,
 	recurringSchedule
 } from '#lib/server/db/schema.ts';
 import type { PaymentMethodKind } from '#lib/payment-methods.ts';
@@ -26,43 +35,76 @@ import { isActivePaymentMethod } from './payment-methods.ts';
 // ---------------------------------------------------------------------------
 // Listing
 
-/** A user's recurring expenses with their cadences and category, by name. One query. */
-export async function listRecurring(userId: string) {
-	const rows = await db
-		.select({
-			id: recurringExpense.id,
-			name: recurringExpense.name,
-			amountCents: recurringExpense.amountCents,
-			categoryId: recurringExpense.categoryId,
-			categoryName: expenseCategory.name,
-			categoryIcon: expenseCategory.icon,
-			categoryArchived: expenseCategory.archivedAt,
-			notes: recurringExpense.notes,
-			endDate: recurringExpense.endDate,
-			pausedAt: recurringExpense.pausedAt,
-			remindAtMinutes: recurringExpense.remindAtMinutes,
-			paymentMethodId: recurringExpense.paymentMethodId,
-			paymentMethodKind: paymentMethod.kind,
-			paymentMethodName: paymentMethod.name,
-			paymentMethodLast4: paymentMethod.last4,
-			paymentMethodArchived: paymentMethod.archivedAt,
-			scheduleId: recurringSchedule.id,
-			startDate: recurringSchedule.startDate,
-			count: recurringSchedule.intervalCount,
-			unit: recurringSchedule.intervalUnit
-		})
-		.from(recurringExpense)
-		.innerJoin(expenseCategory, eq(recurringExpense.categoryId, expenseCategory.id))
-		.innerJoin(recurringSchedule, eq(recurringSchedule.recurringExpenseId, recurringExpense.id))
-		.leftJoin(paymentMethod, eq(recurringExpense.paymentMethodId, paymentMethod.id))
-		.where(eq(recurringExpense.userId, userId))
-		.orderBy(asc(recurringExpense.name), asc(recurringSchedule.startDate));
+/** A user's recurring expenses and income with their cadences and category, by name. */
+export async function listRecurring(userId: string): Promise<RecurringItem[]> {
+	const [expenseRows, incomeRows] = await Promise.all([
+		db
+			.select({
+				id: recurringExpense.id,
+				name: recurringExpense.name,
+				amountCents: recurringExpense.amountCents,
+				categoryId: recurringExpense.categoryId,
+				categoryName: expenseCategory.name,
+				categoryIcon: expenseCategory.icon,
+				categoryArchived: expenseCategory.archivedAt,
+				notes: recurringExpense.notes,
+				endDate: recurringExpense.endDate,
+				pausedAt: recurringExpense.pausedAt,
+				remindAtMinutes: recurringExpense.remindAtMinutes,
+				paymentMethodId: recurringExpense.paymentMethodId,
+				paymentMethodKind: paymentMethod.kind,
+				paymentMethodName: paymentMethod.name,
+				paymentMethodLast4: paymentMethod.last4,
+				paymentMethodArchived: paymentMethod.archivedAt,
+				scheduleId: recurringSchedule.id,
+				startDate: recurringSchedule.startDate,
+				count: recurringSchedule.intervalCount,
+				unit: recurringSchedule.intervalUnit
+			})
+			.from(recurringExpense)
+			.innerJoin(expenseCategory, eq(recurringExpense.categoryId, expenseCategory.id))
+			.innerJoin(recurringSchedule, eq(recurringSchedule.recurringExpenseId, recurringExpense.id))
+			.leftJoin(paymentMethod, eq(recurringExpense.paymentMethodId, paymentMethod.id))
+			.where(eq(recurringExpense.userId, userId))
+			.orderBy(asc(recurringExpense.name), asc(recurringSchedule.startDate)),
+		db
+			.select({
+				id: recurringIncome.id,
+				name: recurringIncome.name,
+				amountCents: recurringIncome.amountCents,
+				categoryId: recurringIncome.categoryId,
+				categoryName: incomeCategory.name,
+				categoryIcon: incomeCategory.icon,
+				categoryArchived: incomeCategory.archivedAt,
+				notes: recurringIncome.notes,
+				endDate: recurringIncome.endDate,
+				pausedAt: recurringIncome.pausedAt,
+				remindAtMinutes: recurringIncome.remindAtMinutes,
+				scheduleId: recurringIncomeSchedule.id,
+				startDate: recurringIncomeSchedule.startDate,
+				count: recurringIncomeSchedule.intervalCount,
+				unit: recurringIncomeSchedule.intervalUnit
+			})
+			.from(recurringIncome)
+			.innerJoin(incomeCategory, eq(recurringIncome.categoryId, incomeCategory.id))
+			.innerJoin(
+				recurringIncomeSchedule,
+				eq(recurringIncomeSchedule.recurringIncomeId, recurringIncome.id)
+			)
+			.where(eq(recurringIncome.userId, userId))
+			.orderBy(asc(recurringIncome.name), asc(recurringIncomeSchedule.startDate))
+	]);
 
 	const items = new Map<string, RecurringItem>();
-	for (const r of rows) {
+	const add = (
+		kind: RecurringKind,
+		r: (typeof incomeRows)[number],
+		method: RecurringItem['paymentMethod']
+	) => {
 		let item = items.get(r.id);
 		if (!item) {
 			item = {
+				kind,
 				id: r.id,
 				name: r.name,
 				amountCents: r.amountCents,
@@ -76,26 +118,33 @@ export async function listRecurring(userId: string) {
 				endDate: r.endDate,
 				paused: r.pausedAt !== null,
 				remindAtMinutes: r.remindAtMinutes,
-				paymentMethod:
-					r.paymentMethodId && r.paymentMethodKind && r.paymentMethodName
-						? {
-								id: r.paymentMethodId,
-								kind: r.paymentMethodKind,
-								name: r.paymentMethodName,
-								last4: r.paymentMethodLast4,
-								archived: r.paymentMethodArchived !== null
-							}
-						: null,
+				paymentMethod: method,
 				cadences: []
 			};
 			items.set(r.id, item);
 		}
 		item.cadences.push({ id: r.scheduleId, startDate: r.startDate, count: r.count, unit: r.unit });
-	}
-	return [...items.values()];
+	};
+	for (const r of expenseRows)
+		add(
+			'expense',
+			r,
+			r.paymentMethodId && r.paymentMethodKind && r.paymentMethodName
+				? {
+						id: r.paymentMethodId,
+						kind: r.paymentMethodKind,
+						name: r.paymentMethodName,
+						last4: r.paymentMethodLast4,
+						archived: r.paymentMethodArchived !== null
+					}
+				: null
+		);
+	for (const r of incomeRows) add('income', r, null);
+	return [...items.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export type RecurringItem = {
+	kind: RecurringKind;
 	id: string;
 	name: string;
 	amountCents: number;
@@ -104,7 +153,10 @@ export type RecurringItem = {
 	endDate: PlainDate | null;
 	paused: boolean;
 	remindAtMinutes: number;
-	/** What its charges are paid with. `archived` should never be true (removing clears it). */
+	/**
+	 * What its charges are paid with (expenses only; always null for income). `archived` should
+	 * never be true (removing clears it).
+	 */
 	paymentMethod: {
 		id: string;
 		kind: PaymentMethodKind;
@@ -118,57 +170,93 @@ export type RecurringItem = {
 // ---------------------------------------------------------------------------
 // Saving
 
+/** The tables for one kind. */
+const TABLES = {
+	expense: {
+		item: recurringExpense,
+		schedule: recurringSchedule,
+		scheduleItemId: recurringSchedule.recurringExpenseId
+	},
+	income: {
+		item: recurringIncome,
+		schedule: recurringIncomeSchedule,
+		scheduleItemId: recurringIncomeSchedule.recurringIncomeId
+	}
+} as const;
+
+/** The item's category, pause time and cadence ids, or null if it isn't the user's. */
+async function readExisting(userId: string, kind: RecurringKind, id: string) {
+	const rows =
+		kind === 'expense'
+			? await db
+					.select({
+						categoryId: recurringExpense.categoryId,
+						pausedAt: recurringExpense.pausedAt,
+						scheduleId: recurringSchedule.id
+					})
+					.from(recurringExpense)
+					.innerJoin(
+						recurringSchedule,
+						eq(recurringSchedule.recurringExpenseId, recurringExpense.id)
+					)
+					.where(and(eq(recurringExpense.id, id), eq(recurringExpense.userId, userId)))
+			: await db
+					.select({
+						categoryId: recurringIncome.categoryId,
+						pausedAt: recurringIncome.pausedAt,
+						scheduleId: recurringIncomeSchedule.id
+					})
+					.from(recurringIncome)
+					.innerJoin(
+						recurringIncomeSchedule,
+						eq(recurringIncomeSchedule.recurringIncomeId, recurringIncome.id)
+					)
+					.where(and(eq(recurringIncome.id, id), eq(recurringIncome.userId, userId)));
+	if (rows.length === 0) return null;
+	return {
+		categoryId: rows[0].categoryId,
+		pausedAt: rows[0].pausedAt,
+		cadenceIds: new Set(rows.map((r) => r.scheduleId))
+	};
+}
+
 /**
- * Adds or updates one recurring expense and its cadences in one batch. Returns the id, or null
- * when `input.id` isn't one of the user's (or names a cadence that isn't this item's), or the
- * category isn't usable.
+ * Adds or updates one recurring expense or income and its cadences in one batch. Returns the
+ * id, or an error when `input.id` isn't one of the user's of that kind (or names a cadence that
+ * isn't this item's), or the category or payment method isn't usable. An item's kind can't
+ * change once saved.
  *
- * New cadences start with generated_through = yesterday, so charges before today are never
- * added. Edits keep it, so changing a schedule never creates past charges either. Resuming
- * after a pause moves it to yesterday, so charges missed while paused aren't added.
+ * New cadences start with generated_through = yesterday, so entries before today are never
+ * added. Edits keep it, so changing a schedule never creates past entries either. Resuming
+ * after a pause moves it to yesterday, so entries missed while paused aren't added.
  */
 export async function saveRecurring(
 	userId: string,
 	input: RecurringInput,
 	today: PlainDate
 ): Promise<{ id: string } | { error: 'not-found' | 'category' | 'payment-method' }> {
+	const { kind } = input;
 	const yesterday = today.subtract({ days: 1 });
 
-	let existing: {
-		categoryId: string;
-		pausedAt: Date | null;
-		cadenceIds: Set<string>;
-	} | null = null;
+	const existing = input.id ? await readExisting(userId, kind, input.id) : null;
 	if (input.id) {
-		const rows = await db
-			.select({
-				categoryId: recurringExpense.categoryId,
-				pausedAt: recurringExpense.pausedAt,
-				scheduleId: recurringSchedule.id
-			})
-			.from(recurringExpense)
-			.innerJoin(recurringSchedule, eq(recurringSchedule.recurringExpenseId, recurringExpense.id))
-			.where(and(eq(recurringExpense.id, input.id), eq(recurringExpense.userId, userId)));
-		if (rows.length === 0) return { error: 'not-found' };
-		existing = {
-			categoryId: rows[0].categoryId,
-			pausedAt: rows[0].pausedAt,
-			cadenceIds: new Set(rows.map((r) => r.scheduleId))
-		};
-		if (input.cadences.some((c) => c.id && !existing!.cadenceIds.has(c.id)))
+		if (!existing) return { error: 'not-found' };
+		if (input.cadences.some((c) => c.id && !existing.cadenceIds.has(c.id)))
 			return { error: 'not-found' };
 	}
 
-	// An active expense category, or the one the item already has (even if since archived).
+	// An active category of the right kind, or the one the item already has (even if since
+	// archived).
 	const categoryOk =
 		input.categoryId === existing?.categoryId ||
-		(await isActiveCategory(userId, 'expense', input.categoryId));
+		(await isActiveCategory(userId, kind, input.categoryId));
 	if (!categoryOk) return { error: 'category' };
 
-	// One of the user's methods that hasn't been removed, or none. (Removing a method clears it
-	// from recurring expenses, so they never keep a removed one; see removePaymentMethod.)
+	// Expenses only: one of the user's methods that hasn't been removed, or none. (Removing a
+	// method clears it from recurring expenses, so they never keep a removed one.)
+	const paymentMethodId = kind === 'expense' ? input.paymentMethodId : null;
 	const methodOk =
-		input.paymentMethodId === null || (await isActivePaymentMethod(userId, input.paymentMethodId));
+		paymentMethodId === null || (await isActivePaymentMethod(userId, paymentMethodId));
 	if (!methodOk) return { error: 'payment-method' };
 
 	const id = input.id ?? crypto.randomUUID();
@@ -179,52 +267,66 @@ export async function saveRecurring(
 		notes: input.notes,
 		endDate: input.endDate,
 		remindAtMinutes: input.remindAtMinutes,
-		paymentMethodId: input.paymentMethodId,
 		pausedAt: input.paused ? (existing?.pausedAt ?? new Date()) : null
 	};
 	const resuming = existing?.pausedAt != null && !input.paused;
 	const kept = new Set(input.cadences.flatMap((c) => (c.id ? [c.id] : [])));
 
-	const writes: BatchItem<'sqlite'>[] = [
-		existing
-			? db
-					.update(recurringExpense)
-					.set(values)
-					.where(and(eq(recurringExpense.id, id), eq(recurringExpense.userId, userId)))
-			: db.insert(recurringExpense).values({ id, userId, ...values })
-	];
-	// Removed cadences: their past charges stay (the link is cleared by the foreign key).
+	const writes: BatchItem<'sqlite'>[] = [];
+	if (kind === 'expense') {
+		const expenseValues = { ...values, paymentMethodId };
+		writes.push(
+			existing
+				? db
+						.update(recurringExpense)
+						.set(expenseValues)
+						.where(and(eq(recurringExpense.id, id), eq(recurringExpense.userId, userId)))
+				: db.insert(recurringExpense).values({ id, userId, ...expenseValues })
+		);
+	} else {
+		writes.push(
+			existing
+				? db
+						.update(recurringIncome)
+						.set(values)
+						.where(and(eq(recurringIncome.id, id), eq(recurringIncome.userId, userId)))
+				: db.insert(recurringIncome).values({ id, userId, ...values })
+		);
+	}
+
+	const { schedule: table, scheduleItemId } = TABLES[kind];
+	// Removed cadences: their past entries stay (the link is cleared by the foreign key).
 	const removed = [...(existing?.cadenceIds ?? [])].filter((c) => !kept.has(c));
-	if (removed.length > 0)
-		writes.push(db.delete(recurringSchedule).where(inArray(recurringSchedule.id, removed)));
+	if (removed.length > 0) writes.push(db.delete(table).where(inArray(table.id, removed)));
 	for (const c of input.cadences) {
 		const schedule = { startDate: c.startDate, intervalCount: c.count, intervalUnit: c.unit };
 		if (!c.id) {
 			writes.push(
-				db
-					.insert(recurringSchedule)
-					.values({ recurringExpenseId: id, ...schedule, generatedThrough: yesterday })
+				kind === 'expense'
+					? db
+							.insert(recurringSchedule)
+							.values({ recurringExpenseId: id, ...schedule, generatedThrough: yesterday })
+					: db
+							.insert(recurringIncomeSchedule)
+							.values({ recurringIncomeId: id, ...schedule, generatedThrough: yesterday })
 			);
 			continue;
 		}
 		writes.push(
 			db
-				.update(recurringSchedule)
+				.update(table)
 				.set(schedule)
-				.where(and(eq(recurringSchedule.id, c.id), eq(recurringSchedule.recurringExpenseId, id)))
+				.where(and(eq(table.id, c.id), eq(scheduleItemId, id)))
 		);
 		if (resuming)
 			writes.push(
 				db
-					.update(recurringSchedule)
+					.update(table)
 					.set({ generatedThrough: yesterday })
 					.where(
 						and(
-							eq(recurringSchedule.id, c.id),
-							or(
-								isNull(recurringSchedule.generatedThrough),
-								lt(recurringSchedule.generatedThrough, yesterday)
-							)
+							eq(table.id, c.id),
+							or(isNull(table.generatedThrough), lt(table.generatedThrough, yesterday))
 						)
 					)
 			);
@@ -235,18 +337,17 @@ export async function saveRecurring(
 	return { id };
 }
 
-/** Deletes one of the user's recurring expenses. Charges already added stay as expenses. */
-export async function deleteRecurring(userId: string, id: string) {
-	const result = await db
-		.delete(recurringExpense)
-		.where(and(eq(recurringExpense.id, id), eq(recurringExpense.userId, userId)));
+/** Deletes one of the user's recurring items. Entries already added stay. */
+export async function deleteRecurring(userId: string, kind: RecurringKind, id: string) {
+	const { item } = TABLES[kind];
+	const result = await db.delete(item).where(and(eq(item.id, id), eq(item.userId, userId)));
 	return result.rowsAffected > 0;
 }
 
 // ---------------------------------------------------------------------------
-// Creating charges
+// Creating entries
 
-/** One cadence with what's needed to create its charges. */
+/** One cadence with what's needed to create its entries. */
 export type DueRow = {
 	scheduleId: string;
 	userId: string;
@@ -258,15 +359,48 @@ export type DueRow = {
 	unit: IntervalUnit;
 	endDate: PlainDate | null;
 	generatedThrough: PlainDate | null;
+	/** Expenses only; null for income. */
 	paymentMethodId: string | null;
 };
 
+/** One entry to create, before it's shaped for its table (see toExpense / toIncome). */
+export type PlannedEntry = {
+	userId: string;
+	categoryId: string;
+	name: string;
+	amountCents: number;
+	date: PlainDate;
+	scheduleId: string;
+	paymentMethodId: string | null;
+};
+
+export const toExpense = (e: PlannedEntry): typeof expense.$inferInsert => ({
+	userId: e.userId,
+	categoryId: e.categoryId,
+	name: e.name,
+	amountCents: e.amountCents,
+	purchaseDate: e.date,
+	recurringScheduleId: e.scheduleId,
+	occurrenceDate: e.date,
+	paymentMethodId: e.paymentMethodId
+});
+
+export const toIncome = (e: PlannedEntry): typeof income.$inferInsert => ({
+	userId: e.userId,
+	categoryId: e.categoryId,
+	name: e.name,
+	amountCents: e.amountCents,
+	receivedDate: e.date,
+	recurringScheduleId: e.scheduleId,
+	occurrenceDate: e.date
+});
+
 /**
- * Pure: the charges due by `today` for each cadence and where each cadence's progress moves to.
+ * Pure: the entries due by `today` for each cadence and where each cadence's progress moves to.
  * No I/O, so the scheduled job can reuse it for all users at once.
  */
 export function planCharges<R extends DueRow>(rows: R[], todayFor: (row: R) => PlainDate) {
-	const charges: (typeof expense.$inferInsert)[] = [];
+	const charges: PlannedEntry[] = [];
 	const progress: { scheduleId: string; through: PlainDate }[] = [];
 	for (const row of rows) {
 		const today = todayFor(row);
@@ -281,9 +415,8 @@ export function planCharges<R extends DueRow>(rows: R[], todayFor: (row: R) => P
 				categoryId: row.categoryId,
 				name: row.name,
 				amountCents: row.amountCents,
-				purchaseDate: date,
-				recurringScheduleId: row.scheduleId,
-				occurrenceDate: date,
+				date,
+				scheduleId: row.scheduleId,
 				paymentMethodId: row.paymentMethodId
 			});
 		progress.push({ scheduleId: row.scheduleId, through: today });
@@ -292,49 +425,94 @@ export function planCharges<R extends DueRow>(rows: R[], todayFor: (row: R) => P
 }
 
 /**
- * Creates every charge of the user's active recurring expenses due on or before `today` (their
- * own day) that hasn't been created yet. One read; one batch write only when something is due.
- * Returns how many charges were due.
+ * The writes that save planned entries and move progress, for one kind. Empty when nothing is
+ * due. An entry that already exists (another request got there first) is skipped.
+ */
+export function chargeWrites(
+	kind: RecurringKind,
+	{ charges, progress }: ReturnType<typeof planCharges>
+): BatchItem<'sqlite'>[] {
+	if (charges.length === 0) return [];
+	const table = TABLES[kind].schedule;
+	return [
+		kind === 'expense'
+			? db.insert(expense).values(charges.map(toExpense)).onConflictDoNothing()
+			: db.insert(income).values(charges.map(toIncome)).onConflictDoNothing(),
+		...progress.map((p) =>
+			db.update(table).set({ generatedThrough: p.through }).where(eq(table.id, p.scheduleId))
+		)
+	];
+}
+
+/**
+ * Creates every charge and deposit of the user's active recurring items due on or before
+ * `today` (their own day) that hasn't been created yet. Two reads; one batch write only when
+ * something is due. Returns how many expenses and income entries were due.
  */
 export async function generateDueCharges(userId: string, today: PlainDate) {
-	const rows = await db
-		.select({
-			scheduleId: recurringSchedule.id,
-			userId: recurringExpense.userId,
-			categoryId: recurringExpense.categoryId,
-			name: recurringExpense.name,
-			amountCents: recurringExpense.amountCents,
-			startDate: recurringSchedule.startDate,
-			count: recurringSchedule.intervalCount,
-			unit: recurringSchedule.intervalUnit,
-			endDate: recurringExpense.endDate,
-			generatedThrough: recurringSchedule.generatedThrough,
-			paymentMethodId: recurringExpense.paymentMethodId
-		})
-		.from(recurringSchedule)
-		.innerJoin(recurringExpense, eq(recurringSchedule.recurringExpenseId, recurringExpense.id))
-		.where(
-			and(
-				eq(recurringExpense.userId, userId),
-				isNull(recurringExpense.pausedAt),
-				or(
-					isNull(recurringSchedule.generatedThrough),
-					lt(recurringSchedule.generatedThrough, today)
+	const [expenseRows, incomeRows] = await Promise.all([
+		db
+			.select({
+				scheduleId: recurringSchedule.id,
+				userId: recurringExpense.userId,
+				categoryId: recurringExpense.categoryId,
+				name: recurringExpense.name,
+				amountCents: recurringExpense.amountCents,
+				startDate: recurringSchedule.startDate,
+				count: recurringSchedule.intervalCount,
+				unit: recurringSchedule.intervalUnit,
+				endDate: recurringExpense.endDate,
+				generatedThrough: recurringSchedule.generatedThrough,
+				paymentMethodId: recurringExpense.paymentMethodId
+			})
+			.from(recurringSchedule)
+			.innerJoin(recurringExpense, eq(recurringSchedule.recurringExpenseId, recurringExpense.id))
+			.where(
+				and(
+					eq(recurringExpense.userId, userId),
+					isNull(recurringExpense.pausedAt),
+					or(
+						isNull(recurringSchedule.generatedThrough),
+						lt(recurringSchedule.generatedThrough, today)
+					)
+				)
+			),
+		db
+			.select({
+				scheduleId: recurringIncomeSchedule.id,
+				userId: recurringIncome.userId,
+				categoryId: recurringIncome.categoryId,
+				name: recurringIncome.name,
+				amountCents: recurringIncome.amountCents,
+				startDate: recurringIncomeSchedule.startDate,
+				count: recurringIncomeSchedule.intervalCount,
+				unit: recurringIncomeSchedule.intervalUnit,
+				endDate: recurringIncome.endDate,
+				generatedThrough: recurringIncomeSchedule.generatedThrough
+			})
+			.from(recurringIncomeSchedule)
+			.innerJoin(recurringIncome, eq(recurringIncomeSchedule.recurringIncomeId, recurringIncome.id))
+			.where(
+				and(
+					eq(recurringIncome.userId, userId),
+					isNull(recurringIncome.pausedAt),
+					or(
+						isNull(recurringIncomeSchedule.generatedThrough),
+						lt(recurringIncomeSchedule.generatedThrough, today)
+					)
 				)
 			)
-		);
-
-	const { charges, progress } = planCharges(rows, () => today);
-	if (charges.length === 0) return 0;
-	await db.batch([
-		// A charge that already exists (another request got there first) is skipped.
-		db.insert(expense).values(charges).onConflictDoNothing(),
-		...progress.map((p) =>
-			db
-				.update(recurringSchedule)
-				.set({ generatedThrough: p.through })
-				.where(eq(recurringSchedule.id, p.scheduleId))
-		)
 	]);
-	return charges.length;
+
+	const expensePlan = planCharges(expenseRows, () => today);
+	const incomePlan = planCharges(
+		incomeRows.map((r) => ({ ...r, paymentMethodId: null })),
+		() => today
+	);
+	const writes = [...chargeWrites('expense', expensePlan), ...chargeWrites('income', incomePlan)];
+	if (writes.length > 0) {
+		const [first, ...rest] = writes;
+		await db.batch([first, ...rest]);
+	}
+	return { expenses: expensePlan.charges.length, income: incomePlan.charges.length };
 }

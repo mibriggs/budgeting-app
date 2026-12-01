@@ -181,6 +181,13 @@ export const income = sqliteTable(
 		receivedDate: plainDate('received_date').notNull(),
 		amountCents: integer('amount_cents').notNull(),
 		notes: text('notes'),
+		// Set when a recurring income created this deposit (see recurring_income_schedule below).
+		// Same rules as the expense link.
+		recurringScheduleId: text('recurring_schedule_id').references(
+			() => recurringIncomeSchedule.id,
+			{ onDelete: 'set null' }
+		),
+		occurrenceDate: plainDate('occurrence_date'),
 		...timestamps
 	},
 	(t) => [
@@ -193,7 +200,9 @@ export const income = sqliteTable(
 		index('income_category_date_idx').on(t.categoryId, t.receivedDate),
 		check('income_name_not_blank', notBlank(t.name)),
 		check('income_amount_positive', sql`${t.amountCents} > 0`),
-		check('income_received_date_valid', isCalendarDate(t.receivedDate))
+		check('income_received_date_valid', isCalendarDate(t.receivedDate)),
+		check('income_occurrence_date_valid', isCalendarDate(t.occurrenceDate)),
+		uniqueIndex('income_recurring_occurrence_unique').on(t.recurringScheduleId, t.occurrenceDate)
 	]
 );
 
@@ -288,6 +297,94 @@ export const reminderSent = sqliteTable(
 		unique('reminder_sent_once').on(t.scheduleId, t.occurrenceDate, t.kind),
 		check('reminder_sent_date_valid', isCalendarDate(t.occurrenceDate)),
 		check('reminder_sent_kind_valid', sql`${t.kind} IN ('day-before', 'day-of')`)
+	]
+);
+
+// ---------------------------------------------------------------------------
+// Recurring income
+//
+// The same as recurring expenses (paychecks, rent you collect), in tables of their own because
+// recurring_expense's category is tied to expense categories by a composite foreign key, and
+// SQLite can't change that without rebuilding the table (which would cascade-delete its
+// cadences). No payment method: income doesn't have one. Deposits are ordinary income rows
+// linked back to their cadence.
+
+export const recurringIncome = sqliteTable(
+	'recurring_income',
+	{
+		id: text('id').primaryKey().$defaultFn(uuid),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		categoryId: text('category_id').notNull(),
+		name: text('name').notNull(),
+		amountCents: integer('amount_cents').notNull(),
+		notes: text('notes'),
+		/** No deposits after this day. */
+		endDate: plainDate('end_date'),
+		/** Set while paused: no deposits or reminders. */
+		pausedAt: integer('paused_at', { mode: 'timestamp_ms' }),
+		/** When reminders go out, in minutes after midnight in the user's time zone (720 = noon). */
+		remindAtMinutes: integer('remind_at_minutes').notNull().default(720),
+		...timestamps
+	},
+	(t) => [
+		// A category with recurring income can't be deleted (archive it instead).
+		foreignKey({
+			name: 'recurring_income_category_owner_fk',
+			columns: [t.categoryId, t.userId],
+			foreignColumns: [incomeCategory.id, incomeCategory.userId]
+		}).onDelete('no action'),
+		index('recurring_income_user_idx').on(t.userId),
+		check('recurring_income_name_not_blank', notBlank(t.name)),
+		check('recurring_income_amount_positive', sql`${t.amountCents} > 0`),
+		check('recurring_income_end_date_valid', isCalendarDate(t.endDate)),
+		check('recurring_income_remind_at_valid', sql`${t.remindAtMinutes} BETWEEN 0 AND 1439`)
+	]
+);
+
+export const recurringIncomeSchedule = sqliteTable(
+	'recurring_income_schedule',
+	{
+		id: text('id').primaryKey().$defaultFn(uuid),
+		recurringIncomeId: text('recurring_income_id')
+			.notNull()
+			.references(() => recurringIncome.id, { onDelete: 'cascade' }),
+		startDate: plainDate('start_date').notNull(),
+		intervalCount: integer('interval_count').notNull(),
+		intervalUnit: text('interval_unit', { enum: ['day', 'week', 'month', 'year'] }).notNull(),
+		/** Same as recurring_schedule.generated_through. */
+		generatedThrough: plainDate('generated_through'),
+		...timestamps
+	},
+	(t) => [
+		index('recurring_income_schedule_income_idx').on(t.recurringIncomeId),
+		check('recurring_income_schedule_start_valid', isCalendarDate(t.startDate)),
+		check('recurring_income_schedule_generated_valid', isCalendarDate(t.generatedThrough)),
+		check('recurring_income_schedule_count_range', sql`${t.intervalCount} BETWEEN 1 AND 99`),
+		check(
+			'recurring_income_schedule_unit_valid',
+			sql`${t.intervalUnit} IN ('day', 'week', 'month', 'year')`
+		)
+	]
+);
+
+/** Like reminder_sent, for recurring income. */
+export const incomeReminderSent = sqliteTable(
+	'income_reminder_sent',
+	{
+		id: text('id').primaryKey().$defaultFn(uuid),
+		scheduleId: text('schedule_id')
+			.notNull()
+			.references(() => recurringIncomeSchedule.id, { onDelete: 'cascade' }),
+		occurrenceDate: plainDate('occurrence_date').notNull(),
+		kind: text('kind', { enum: ['day-before', 'day-of'] }).notNull(),
+		...timestamps
+	},
+	(t) => [
+		unique('income_reminder_sent_once').on(t.scheduleId, t.occurrenceDate, t.kind),
+		check('income_reminder_sent_date_valid', isCalendarDate(t.occurrenceDate)),
+		check('income_reminder_sent_kind_valid', sql`${t.kind} IN ('day-before', 'day-of')`)
 	]
 );
 

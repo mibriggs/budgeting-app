@@ -1,4 +1,4 @@
-// What Settings → Recurring sends when you save a recurring expense: the whole item as JSON in
+// What Settings → Recurring sends when you save a recurring expense or income: the whole item as JSON in
 // one form field (it has a variable number of cadences). Checked here; shared by the page (for
 // types) and the server (which trusts nothing from the browser).
 
@@ -8,11 +8,15 @@ import { MAX_NAME_LENGTH, MAX_NOTES_LENGTH, parseAmount } from '#lib/transaction
 
 /** The form field holding the JSON. */
 export const RECURRING_FIELD = 'recurring';
-/** Most cadences one recurring expense can have. */
+/** Most cadences one recurring item can have. */
 export const MAX_CADENCES = 10;
+
+/** Recurring expenses add expenses; recurring income adds income. Can't change once saved. */
+export type RecurringKind = 'expense' | 'income';
 
 /** As sent by the page (strings for dates and the amount, as typed or picked). */
 export type RecurringPayload = {
+	kind: RecurringKind;
 	id: string | null;
 	name: string;
 	amount: string;
@@ -22,12 +26,13 @@ export type RecurringPayload = {
 	paused: boolean;
 	remindAtMinutes: number;
 	notes: string;
-	/** What its charges are paid with; '' = not recorded. */
+	/** Expenses only: what its charges are paid with; '' = not recorded. */
 	paymentMethodId: string;
 };
 
 /** Checked and converted. */
 export type RecurringInput = {
+	kind: RecurringKind;
 	id: string | null;
 	name: string;
 	amountCents: number;
@@ -68,6 +73,8 @@ export function parseRecurring(
 	}
 
 	const errors: RecurringErrors = {};
+	const kind = raw.kind === 'income' ? 'income' : raw.kind === 'expense' ? 'expense' : null;
+	if (!kind) return { errors: { form: 'Something went wrong. Reload the page and try again.' } };
 	const id = isString(raw.id) && raw.id ? raw.id : null;
 
 	const name = isString(raw.name) ? raw.name.trim() : '';
@@ -136,13 +143,16 @@ export function parseRecurring(
 	if (notes.length > MAX_NOTES_LENGTH)
 		errors.notes = `Keep notes under ${MAX_NOTES_LENGTH} characters.`;
 
-	// Whether it's one of the user's methods is checked on save (saveRecurring).
+	// Expenses only. Whether it's one of the user's methods is checked on save (saveRecurring).
 	const paymentMethodId =
-		isString(raw.paymentMethodId) && raw.paymentMethodId.trim() ? raw.paymentMethodId.trim() : null;
+		kind === 'expense' && isString(raw.paymentMethodId) && raw.paymentMethodId.trim()
+			? raw.paymentMethodId.trim()
+			: null;
 
 	if (Object.keys(errors).length > 0) return { errors };
 	return {
 		input: {
+			kind,
 			id,
 			name,
 			amountCents: amountCents!,

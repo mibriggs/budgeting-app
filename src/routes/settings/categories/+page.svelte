@@ -44,9 +44,9 @@
 	let { data }: PageProps = $props();
 
 	type Stored = { id: string; name: string; icon: string | null; uses: number; recurring: number };
-	// Entries or recurring expenses use it, so removing it archives instead of deleting.
+	// Entries or recurring items use it, so removing it archives instead of deleting.
 	const inUse = (c: Stored) => c.uses + c.recurring > 0;
-	const recurringText = (n: number) => `${n} recurring ${n === 1 ? 'expense' : 'expenses'}`;
+	const recurringText = (n: number) => `${n} recurring ${n === 1 ? 'item' : 'items'}`;
 	type Row = Stored & { isNew: boolean; remove: boolean };
 	type ArchivedRow = Stored & { restore: boolean };
 	type Draft = Record<Kind, { active: Row[]; archived: ArchivedRow[] }>;
