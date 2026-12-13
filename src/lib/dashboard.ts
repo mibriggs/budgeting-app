@@ -33,7 +33,7 @@ export function topCategories(rows: CategorySlice[]): CategorySlice[] {
 }
 
 /** How many categories the cash flow chart names; the rest are folded into "Other". */
-export const FLOW_TOP = 5;
+export const FLOW_TOP = 7;
 
 export type FlowNodeKind = 'income' | 'overspent' | 'spending' | 'category' | 'leftOver';
 export type FlowNode = {

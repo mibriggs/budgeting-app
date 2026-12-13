@@ -44,6 +44,8 @@
 		--chart-4: #eda100; /* yellow */
 		--chart-5: #e87ba4; /* magenta */
 		--chart-6: #008300; /* green */
+		--chart-7: #8e5cd9; /* purple (checked by script, not the reference tool) */
+		--chart-8: #af5c50; /* brown (checked by script, not the reference tool) */
 		--chart-other: #898781; /* "Other" and context series (e.g. last month) */
 		--chart-gap: #ffffff; /* surface-coloured gap between touching marks */
 		/* Read by LayerChart for tooltips, axes and gridlines. */
@@ -65,6 +67,8 @@
 		--chart-4: #c98500;
 		--chart-5: #d55181;
 		--chart-6: #008300;
+		--chart-7: #a07ae8;
+		--chart-8: #9f5c52;
 		--chart-other: #898781;
 		--chart-gap: #030712;
 		--color-surface-100: #111827;
