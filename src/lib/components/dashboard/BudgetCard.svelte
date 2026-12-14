@@ -6,6 +6,8 @@
 	- List: a row per budget with "$412 of $600", a bar, and a note; plus the total.
 	Status rules live in src/lib/budget-status.ts. Everyday categories get a tick on their bar
 	for where even spending would be today; bills paid once a month don't.
+	The month switcher under the title shows earlier months as they ended: limits in effect then,
+	no pace tick, and an empty state for a month with nothing recorded.
 -->
 <script lang="ts">
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -22,10 +24,17 @@
 		type BudgetSummary
 	} from '#lib/budget-status.ts';
 	import { categoryIcon } from '#lib/category-icons.ts';
+	import { formatMonth } from '#lib/date-range.ts';
+	import type { MonthCursor } from '#lib/month-cards.svelte.ts';
 	import { formatCentsWhole } from '#lib/money.ts';
 	import ChartCard from './ChartCard.svelte';
+	import EmptyMonth from './EmptyMonth.svelte';
 
-	let { summary, subtitle }: { summary: BudgetSummary; subtitle: string } = $props();
+	let { summary, cursor }: { summary: BudgetSummary; cursor: MonthCursor } = $props();
+
+	/** The month shown is still going (pace and projections apply). */
+	let live = $derived(cursor.view.isCurrent);
+	let monthLabel = $derived(formatMonth(cursor.view.month));
 
 	type View = 'tiles' | 'list';
 	const STORAGE_KEY = 'budget-view';
@@ -77,6 +86,7 @@
 	function note(l: BudgetLine) {
 		if (l.status === 'over') return `Over by ${formatCentsWhole(-l.left)}`;
 		if (l.left === 0 && l.limit > 0) return 'All of it used';
+		if (!live) return leftText(l);
 		if (l.status === 'heading' && l.projected !== null)
 			return `${leftText(l)} · about ${formatCentsWhole(l.projected)} by month end at this rate`;
 		if (l.everyday && summary.day >= PROJECT_FROM_DAY) return `${leftText(l)} · on pace`;
@@ -132,7 +142,7 @@
 			style:width={width(l.share)}
 			style:background-color={fill(l.status)}
 		></div>
-		{#if l.everyday}
+		{#if l.everyday && live}
 			<div
 				class="absolute -inset-y-1 w-0.5 rounded-full bg-gray-900 dark:bg-gray-100"
 				style:left={width(pace)}
@@ -183,12 +193,12 @@
 <Tabs.Root value={view} onValueChange={select}>
 	<ChartCard
 		title="Budgets"
-		{subtitle}
-		table={summary.lines.length > 0 ? table : undefined}
+		{cursor}
+		table={summary.lines.length > 0 && cursor.view.hasData ? table : undefined}
 		class="h-full"
 	>
 		{#snippet actions()}
-			{#if summary.lines.length > 0}
+			{#if summary.lines.length > 0 && cursor.view.hasData}
 				<Tabs.List
 					aria-label="Budget view"
 					class="flex shrink-0 gap-0.5 rounded-md border border-gray-200 p-0.5 dark:border-gray-700"
@@ -205,7 +215,14 @@
 			{/if}
 		{/snippet}
 
-		{#if summary.lines.length === 0}
+		{#if !cursor.view.hasData}
+			<EmptyMonth title="No data for {monthLabel}" detail="Nothing was recorded that month." />
+		{:else if summary.lines.length === 0 && !live}
+			<EmptyMonth
+				title="No budgets for {monthLabel}"
+				detail="No category had a limit that month."
+			/>
+		{:else if summary.lines.length === 0}
 			<div class="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
 				<p class="text-sm text-gray-500 dark:text-gray-400">No budgets set yet.</p>
 				<a
@@ -339,11 +356,15 @@
 			<div
 				class="mt-auto flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400"
 			>
-				<span class="flex items-center gap-1.5">
-					<span class="h-3 w-0.5 rounded-full bg-gray-900 dark:bg-gray-100" aria-hidden="true"
-					></span>
-					Even pace for day {summary.day} of {summary.daysInMonth}
-				</span>
+				{#if live}
+					<span class="flex items-center gap-1.5">
+						<span class="h-3 w-0.5 rounded-full bg-gray-900 dark:bg-gray-100" aria-hidden="true"
+						></span>
+						Even pace for day {summary.day} of {summary.daysInMonth}
+					</span>
+				{:else}
+					<span>Final for {monthLabel}</span>
+				{/if}
 				<a
 					href={resolve('/settings/budgets')}
 					class="text-gray-600 underline-offset-2 hover:underline dark:text-gray-300"

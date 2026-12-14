@@ -12,6 +12,9 @@
 	Only expenses recorded as "Paid with" the card count; it isn't the bank's balance.
 	With no credit cards yet, it's a short prompt linking to Settings → Payment Methods.
 	The × asks the page to hide the card (the page saves that and animates it away).
+	The month switcher shows an earlier month instead: what was spent on the card that month, the
+	statement that closed in it and when that was due (an empty state when the card had no
+	activity).
 -->
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
@@ -20,19 +23,24 @@
 	import X from '@lucide/svelte/icons/x';
 	import { Select } from 'bits-ui';
 	import { resolve } from '$app/paths';
-	import type { PlainDate } from '#lib/dates.ts';
+	import { formatMonth } from '#lib/date-range.ts';
+	import { Temporal, type PlainDate } from '#lib/dates.ts';
+	import type { MonthCursor } from '#lib/month-cards.svelte.ts';
 	import { formatCents, formatCentsWhole } from '#lib/money.ts';
 	import { last4Label, UTILIZATION_WARN } from '#lib/payment-methods.ts';
 	import type { CreditCardSummary } from '#lib/server/budget/payment-methods.ts';
 	import ChartCard from './ChartCard.svelte';
+	import EmptyMonth from './EmptyMonth.svelte';
 
 	let {
 		cards,
 		today,
+		cursor,
 		onHide
 	}: {
 		cards: CreditCardSummary[];
 		today: PlainDate;
+		cursor: MonthCursor;
 		/** The × was pressed: hide the card from the home page. */
 		onHide: () => void;
 	} = $props();
@@ -86,12 +94,30 @@
 	);
 	const dueSoon = $derived(card?.nextDue ? today.until(card.nextDue.date).days <= 3 : false);
 
+	// An earlier month: the statement that closed in it. That's the cycle (as of the month's last
+	// day) when the card closes on that day, else the last statement.
+	const live = $derived(cursor.view.isCurrent);
+	const monthLabel = $derived(formatMonth(cursor.view.month, { year: false }));
+	const monthEnd = $derived(cursor.view.month.toPlainDate({ day: cursor.view.month.daysInMonth }));
+	const closed = $derived.by(() => {
+		if (!card) return null;
+		if (card.cycle && Temporal.PlainDate.compare(card.cycle.closesOn, monthEnd) === 0) {
+			const { from, closesOn: to, spentCents: totalCents, dueOn } = card.cycle;
+			return { from, to, totalCents, dueOn };
+		}
+		return card.statement;
+	});
+	const noActivity = $derived(
+		!cursor.view.hasData || (card?.monthCents === 0 && !closed?.totalCents)
+	);
+
 	const label = 'text-xs text-gray-500 dark:text-gray-400';
 	const big = 'text-xl font-semibold tabular-nums';
 </script>
 
 <ChartCard
 	title="Credit Cards"
+	cursor={cards.length > 0 ? cursor : undefined}
 	subtitle={cards.length === 1 && card
 		? [card.name, last4Label(card.last4)].filter(Boolean).join(' ')
 		: undefined}
@@ -157,7 +183,38 @@
 		</div>
 	{/snippet}
 
-	{#if card}
+	{#if card && !live}
+		{#if noActivity}
+			<EmptyMonth
+				title="No activity in {formatMonth(cursor.view.month)}"
+				detail="No expenses were marked “Paid with” {card.name} and no statement closed that month."
+			/>
+		{:else}
+			<div class="grid grid-cols-2 gap-4 sm:grid-cols-3">
+				<div class="col-span-2 flex flex-col gap-1.5 sm:col-span-1">
+					<span class={label}>Spent in {monthLabel}</span>
+					<span class={big}>{formatCents(card.monthCents)}</span>
+				</div>
+				{#if closed}
+					<div class="flex flex-col gap-1.5">
+						<span class={label}>Statement closed {short(closed.to)}</span>
+						<span class={big}>{formatCents(closed.totalCents)}</span>
+						<span class={label}>{short(closed.from)} – {short(closed.to)}</span>
+					</div>
+					{#if closed.dueOn}
+						<div class="flex flex-col gap-1.5">
+							<span class={label}>Payment due</span>
+							<span class={big}>{short(closed.dueOn)}</span>
+							<span class={label}>For the statement closed {short(closed.to)}</span>
+						</div>
+					{/if}
+				{/if}
+			</div>
+		{/if}
+		<p class="text-xs text-gray-400 dark:text-gray-500">
+			Only expenses marked “Paid with” this card. Your bank’s balance may differ.
+		</p>
+	{:else if card}
 		<div class="grid grid-cols-2 gap-4 sm:grid-cols-3">
 			<!-- This cycle (or month) and the limit: full width on phones, a third from `sm`. -->
 			<div class="col-span-2 flex flex-col gap-1.5 sm:col-span-1">

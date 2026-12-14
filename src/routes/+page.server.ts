@@ -1,9 +1,9 @@
 import { redirect } from '@sveltejs/kit';
-import { summarizeBudgets } from '#lib/budget-status.ts';
 import { resolveRange } from '#lib/date-range.ts';
 import { today } from '#lib/dates.ts';
 import { listActiveCategories } from '#lib/server/budget/categories.ts';
-import { creditCardSummaries, listPaymentMethods } from '#lib/server/budget/payment-methods.ts';
+import { firstActivityMonth, monthView } from '#lib/server/budget/month-view.ts';
+import { listPaymentMethods } from '#lib/server/budget/payment-methods.ts';
 import { generateDueCharges, listRecurring } from '#lib/server/budget/recurring.ts';
 import {
 	cashFlow,
@@ -13,11 +13,9 @@ import {
 	paceByDay,
 	recentExpenses,
 	spendingByCategory,
-	topCategories,
 	totalIncome,
 	upcomingCharges
 } from '#lib/server/budget/dashboard.ts';
-import { listBudgets } from '#lib/server/budget/limits.ts';
 import { listPending } from '#lib/server/quick-add/inbox.ts';
 import { displayName } from '#lib/server/user.ts';
 import type { PageServerLoad } from './login/$types';
@@ -50,10 +48,8 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 		incomeCategories,
 		paymentMethods,
 		months,
-		byCategory,
 		thisDaily,
 		lastDaily,
-		limits,
 		recent,
 		recurring,
 		flowIncome,
@@ -65,10 +61,8 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 		listPaymentMethods(userId),
 		// For the charts.
 		monthlyTotals(userId, trendStart, thisEnd),
-		spendingByCategory(userId, thisStart, thisEnd),
 		dailySpending(userId, thisStart, todayForUser),
 		dailySpending(userId, lastStart, lastEnd),
-		listBudgets(userId, thisStart.toPlainYearMonth()),
 		// For the "Recent Expenses" and "Upcoming Payments" cards.
 		recentExpenses(userId, todayForUser),
 		listRecurring(userId),
@@ -77,16 +71,15 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 		spendingByCategory(userId, flowRange.from, flowRange.to)
 	]);
 
-	const [cards, pending] = await Promise.all([
-		creditCardSummaries(userId, todayForUser, paymentMethods),
+	// The month cards (tiles, Spending by Category, Budgets, Credit Cards) for this month. Their
+	// switchers fetch earlier months from GET /api/month, back to the first month with data.
+	const [current, firstMonth, pending] = await Promise.all([
+		monthView(userId, thisStart.toPlainYearMonth(), todayForUser, paymentMethods),
+		firstActivityMonth(userId),
 		listPending(userId)
 	]);
 	const trend = fillMonths(trendStart.toPlainYearMonth(), thisStart.toPlainYearMonth(), months);
-	const thisMonth = trend.at(-1)!;
 	const pace = paceByDay(todayForUser, thisDaily, lastDaily);
-	// Last month's spending up to the same day of the month, for a fair comparison.
-	const sameDayLastMonth = Math.min(todayForUser.day, lastStart.daysInMonth);
-	const lastMonthToDate = pace[sameDayLastMonth - 1]?.lastMonth ?? 0;
 
 	return {
 		displayName: displayName(locals.user),
@@ -116,29 +109,16 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 		})),
 		dashboard: {
 			month: thisStart.toPlainYearMonth(),
-			tiles: {
-				income: thisMonth.income,
-				expenses: thisMonth.expenses,
-				net: thisMonth.net,
-				lastMonthToDate,
-				dayOfMonth: todayForUser.day
-			},
-			byCategory,
-			slices: topCategories(byCategory),
+			current,
+			firstMonth: firstMonth ?? thisStart.toPlainYearMonth(),
 			trend,
 			pace,
 			flow: cashFlow(flowIncome, flowByCategory),
 			flowRange,
-			cards,
 			recent: recent.map((row) => ({ ...row, kind: 'expense' as const })),
 			// Payments only: recurring income isn't a payment.
 			upcoming: upcomingCharges(
 				recurring.filter((item) => item.kind === 'expense'),
-				todayForUser
-			),
-			budgets: summarizeBudgets(
-				limits,
-				new Map(byCategory.map((row) => [row.id, row.cents])),
 				todayForUser
 			)
 		}

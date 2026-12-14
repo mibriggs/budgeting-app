@@ -17,8 +17,9 @@
 	import RecentExpensesCard from '#lib/components/dashboard/RecentExpensesCard.svelte';
 	import StatTiles from '#lib/components/dashboard/StatTiles.svelte';
 	import UpcomingRecurringCard from '#lib/components/dashboard/UpcomingRecurringCard.svelte';
-	import type { PlainDate, Temporal } from '#lib/dates.ts';
+	import { Temporal, type PlainDate } from '#lib/dates.ts';
 	import { formatDate, formatMonth, monthRangeParams } from '#lib/date-range.ts';
+	import { MonthCursor, MonthSource } from '#lib/month-cards.svelte.ts';
 	import { updateQuery } from '#lib/url.ts';
 	import { saveCreditCardsCard } from '#lib/home-cards.ts';
 	import { cubicOut } from 'svelte/easing';
@@ -30,7 +31,33 @@
 	let { data }: PageProps = $props();
 
 	const monthName = (month: Temporal.PlainYearMonth) => formatMonth(month, { year: false });
-	let thisMonthLabel = $derived(formatMonth(data.dashboard.month));
+
+	// Month switchers on the tiles, Spending by Category, Budgets and Credit Cards. Each card has
+	// its own month; they share fetched months. Not saved: a reload starts on this month again.
+	const months = new MonthSource(
+		() => data.dashboard.current,
+		() => data.dashboard.firstMonth
+	);
+	const tilesMonth = new MonthCursor(months);
+	const categoryMonth = new MonthCursor(months);
+	const budgetMonth = new MonthCursor(months);
+	const cardsMonth = new MonthCursor(months);
+
+	// New page data (e.g. an expense was added, maybe to an earlier month): drop fetched months.
+	// Then fetch last month ahead of time so the first ‹ is instant.
+	// svelte-ignore state_referenced_locally
+	let seenCurrent = data.dashboard.current;
+	$effect(() => {
+		const current = data.dashboard.current;
+		if (current !== seenCurrent) {
+			seenCurrent = current;
+			months.clear();
+		}
+		const last = current.month.subtract({ months: 1 });
+		if (Temporal.PlainYearMonth.compare(last, data.dashboard.firstMonth) >= 0) {
+			months.load(last).catch(() => {}); // A card asks again if it's needed.
+		}
+	});
 
 	// "Credit Cards" card. Hidden right away when the × is pressed (then saved); Undo shows it
 	// again. It blurs out, then the space slides shut so the cards below move up smoothly.
@@ -132,16 +159,16 @@
 	<!-- Quick add inbox: what's waiting to be reviewed (a quiet line when nothing is). -->
 	<InboxCard items={data.inboxPreview} count={data.inboxCount} today={data.today} />
 
-	<StatTiles tiles={data.dashboard.tiles} />
+	<StatTiles cursor={tilesMonth} />
 
 	<!-- Two rows of two: this month's spending by category and upcoming recurring charges; then
 	     recent expenses and budgets. Then credit cards, cash flow, pace and the 6-month trend, each
 	     full width. -->
 	<div class="grid gap-4 lg:grid-cols-2">
 		<CategorySpending
-			rows={data.dashboard.byCategory}
-			slices={data.dashboard.slices}
-			subtitle={thisMonthLabel}
+			rows={categoryMonth.view.byCategory}
+			slices={categoryMonth.view.slices}
+			cursor={categoryMonth}
 		/>
 		<UpcomingRecurringCard
 			charges={data.dashboard.upcoming.charges}
@@ -149,13 +176,14 @@
 			today={data.today}
 		/>
 		<RecentExpensesCard items={data.dashboard.recent} today={data.today} />
-		<BudgetCard summary={data.dashboard.budgets} subtitle={thisMonthLabel} />
+		<BudgetCard summary={budgetMonth.view.budgets} cursor={budgetMonth} />
 		{#if showCreditCards}
 			<div class="lg:col-span-2" transition:closeGap>
 				<div transition:cardBlur>
 					<CreditCardsCard
-						cards={data.dashboard.cards}
+						cards={cardsMonth.view.cards}
 						today={data.today}
+						cursor={cardsMonth}
 						onHide={hideCreditCards}
 					/>
 				</div>

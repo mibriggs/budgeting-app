@@ -46,6 +46,7 @@
 		"auth": "^1.6.24",
 		"better-auth": "^1.6.24",
 		"bits-ui": "2.20.2",
+		"devalue": "^5.9.4",
 		"drizzle-kit": "^0.31.10",
 		"drizzle-orm": "^0.45.2",
 		"eslint": "^10.4.1",

@@ -167,6 +167,9 @@ export async function recurringByPaymentMethod(userId: string) {
  * when the next payment is due. Cards without a closing day only get this calendar month's
  * spending (and the due date, if known). Totals are only what's been recorded as "Paid with"
  * the card, not the bank's balance.
+ *
+ * `today` can be an earlier date (the last day of a past month) to see the cards as they stood
+ * then; `monthCents` is then that whole month's spending.
  */
 export async function creditCardSummaries(
 	userId: string,
@@ -174,12 +177,12 @@ export async function creditCardSummaries(
 	methods: Pick<
 		PaymentMethodRow,
 		'id' | 'kind' | 'name' | 'last4' | 'limitCents' | 'closingDay' | 'dueDay'
-	>[]
+	>[],
+	monthStart: PlainDate = today.with({ day: 1 })
 ) {
 	const cards = methods.filter((m) => m.kind === 'credit');
 	if (cards.length === 0) return [];
 
-	const monthStart = today.with({ day: 1 });
 	const dates = cards.map((c) => (c.closingDay ? cardCycle(today, c.closingDay, c.dueDay) : null));
 	const earliest = dates.reduce(
 		(min, d) =>
@@ -214,7 +217,14 @@ export async function creditCardSummaries(
 
 	return cards.map((card, i) => {
 		const d = dates[i];
-		const cycle = d ? { ...d.cycle, spentCents: total(card.id, d.cycle.from, today) } : null;
+		const cycle = d
+			? {
+					...d.cycle,
+					spentCents: total(card.id, d.cycle.from, today),
+					/** When this cycle's bill is due, once it closes. */
+					dueOn: d.nextDueOn
+				}
+			: null;
 		const statement = d
 			? { ...d.statement, totalCents: total(card.id, d.statement.from, d.statement.to) }
 			: null;
