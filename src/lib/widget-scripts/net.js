@@ -69,7 +69,7 @@ function addStats(parent, which) {
 		addText(col, s[0], Font.semiboldSystemFont(11.5), surface.muted, 1);
 		col.addSpacer(2);
 		addNumber(col, s[1], 17, s[2]);
-		if (i < which.length - 1) parent.addSpacer(20);
+		if (i < which.length - 1) parent.addSpacer(16);
 	}
 }
 /** Badge, label, net and a line under it: the hero block every size starts from. */
@@ -86,20 +86,28 @@ function addHeroBlock(parent, badge, size, under) {
 
 let url = BASE_URL;
 if (isAccessory) {
-	if (result.problem) drawAccessory(shell.widget, accessoryProblem(result.problem));
-	else {
+	// The Lock Screen keeps the look from before the redesign (plain tinted lines).
+	if (result.problem) {
+		const p = PROBLEMS[result.problem];
+		drawAccessoryLines(shell.widget, {
+			inline: 'CentJar: ' + p[1],
+			symbol: p[0],
+			circle: '!',
+			title: 'CentJar',
+			lines: [p[1]]
+		});
+	} else {
+		const arrow = empty ? '' : negative ? '↓ ' : '↑ ';
 		const month = monthShort(data);
-		const symbol = negative ? 'arrow.down' : 'arrow.up';
-		const spent = net.incomeCents > 0 ? net.expenseCents / net.incomeCents : null;
-		drawAccessory(shell.widget, {
-			inline: netText() + ' net · ' + month,
-			symbol: symbol,
-			circle: { big: (negative ? '\u2212' : '') + whole(net.netCents), small: 'net' },
-			title: 'Net cash flow',
-			big: netText(),
-			bar: spent === null ? null : Math.min(1, spent),
-			barLabel: spent === null ? null : pct(spent) + ' spent',
-			sub: 'Spent ' + whole(net.expenseCents)
+		drawAccessoryLines(shell.widget, {
+			inline: arrow + money(net.netCents) + ' net · ' + month,
+			symbol: empty ? 'minus' : negative ? 'arrow.down' : 'arrow.up',
+			circle: money(net.netCents),
+			title: 'Net cash flow · ' + month + (result.notice ? ' (old)' : ''),
+			lines: [
+				arrow + money(net.netCents),
+				'Earned ' + money(net.incomeCents) + ' · Spent ' + money(net.expenseCents)
+			]
 		});
 		url = (data.urls && data.urls.overview) || data.url;
 	}
@@ -133,12 +141,16 @@ if (isAccessory) {
 	);
 } else if (!isXL) {
 	// Medium, and the top of Large.
-	const topHeight = isMedium ? SIZE.height - PAD * 2 : 112;
+	// Large's top is kept short (30 pt badge) so the chart and stats fit under it without the
+	// whole widget overflowing (which clipped the badge on iPad).
+	const topHeight = isMedium ? SIZE.height - PAD * 2 : 100;
 	const row = root.addStack();
 	const left = row.addStack();
 	left.layoutVertically();
-	left.size = new Size(150, topHeight);
-	addHeroBlock(left, 34, 30, data.monthLabel);
+	// Large: the left column takes the height it needs. Held to 100 pt, the badge, title,
+	// amount and month didn't fit, and the badge's top was cut off.
+	left.size = new Size(150, isMedium ? topHeight : 0);
+	addHeroBlock(left, isMedium ? 34 : 30, 30, data.monthLabel);
 	row.addSpacer(16);
 	const rightWidth = INNER - 150 - 16;
 	const right = row.addStack();
@@ -150,10 +162,13 @@ if (isAccessory) {
 	if (isMedium) {
 		const foot = right.addStack();
 		foot.addSpacer();
-		addRefresh(foot, result, surface, false);
+		addRefresh(foot, result, surface, false, true);
 	} else {
-		root.addSpacer(12);
-		const chartHeight = Math.max(48, SIZE.height - 300);
+		root.addSpacer(10);
+		// What's left after the hero (~108), the switch (34), the month labels (~45), the stats
+		// (~50) and spacing, keeping ~12 pt spare: measured on an 11" iPad, a 28 pt chart left
+		// ~30 pt empty. About 44 pt there, 79 on a large iPhone.
+		const chartHeight = Math.max(28, SIZE.height - 288);
 		addChartSection(
 			root,
 			data,
@@ -164,13 +179,14 @@ if (isAccessory) {
 		);
 		root.addSpacer();
 		addSeparator(root, INNER);
-		root.addSpacer(10);
+		root.addSpacer(8);
 		const stats = root.addStack();
 		stats.size = new Size(INNER, 0);
 		stats.centerAlignContent();
 		addStats(stats, ['saved', 'avg', 'left']);
 		stats.addSpacer();
-		addRefresh(stats, result, surface, false);
+		// The three stats and "↻ 5:37 PM" need about 320 pt; narrower, just the round ↻.
+		addRefresh(stats, result, surface, INNER < 320, true);
 	}
 } else {
 	// Extra large: hero | chart | bars and stats.

@@ -189,16 +189,27 @@ if (isAccessory) {
 	else if (isSmall) {
 		const top = root.addStack();
 		top.centerAlignContent();
-		addTotalRing(top, budget, 62, 7, 15);
+		// Smaller widgets (iPad, small iPhones: under ~135 pt inside) get a smaller ring and
+		// "11d left", so the text fits across and everything fits down.
+		const narrow = INNER < 135;
+		const ring = narrow ? 54 : 62;
+		addTotalRing(top, budget, ring, 7, narrow ? 13 : 15);
 		top.addSpacer();
 		const corner = top.addStack();
 		corner.layoutVertically();
-		corner.size = new Size(0, 62);
+		corner.size = new Size(0, ring);
 		addRefresh(corner, result, surface, true);
 		corner.addSpacer();
 		root.addSpacer();
 		addHero(root, whole(budget.spentCents), 26);
-		addMuted(root, 'of ' + whole(budget.limitCents) + ' · ' + daysLeftText(data), 11.5, surface);
+		const days = monthDays(data);
+		const left = narrow ? days.inMonth - days.elapsed + 'd left' : daysLeftText(data);
+		addMuted(
+			root,
+			'of ' + whole(budget.limitCents) + ' · ' + left,
+			11.5,
+			surface
+		).minimumScaleFactor = 0.8;
 		if (overCount > 0) {
 			root.addSpacer(3);
 			const over = root.addStack();
@@ -225,9 +236,11 @@ if (isAccessory) {
 		head.addSpacer();
 		addRefresh(head, result, surface, true);
 		list.addSpacer(4);
-		for (let i = 0; i < rows.length && i < 3; i++) {
+		// As many rows (about 32 pt each) as fit under the button, up to 3.
+		const fit = Math.max(1, Math.min(3, Math.floor((height - 30) / 32)));
+		for (let i = 0; i < rows.length && i < fit; i++) {
 			addSlimRow(list, rows[i], listWidth);
-			if (i < 2) list.addSpacer(8);
+			if (i < fit - 1) list.addSpacer(8);
 		}
 		list.addSpacer();
 	} else if (!isXL) {
@@ -253,7 +266,10 @@ if (isAccessory) {
 		root.addSpacer(10);
 		addSeparator(root, INNER);
 		root.addSpacer(10);
-		const shown = Math.min(rows.length, 3);
+		// As many rows (38 pt each) as fit with the header, the "No budget" chips and the footer.
+		const fixed = 84 + 21 + (free.length > 0 ? 74 : 0) + 36;
+		const fit = Math.max(1, Math.floor((SIZE.height - PAD * 2 - fixed + 8) / 38));
+		const shown = Math.min(rows.length, 3, fit);
 		for (let i = 0; i < shown; i++) {
 			addRingRow(root, rows[i], INNER);
 			if (i < shown - 1) root.addSpacer(8);

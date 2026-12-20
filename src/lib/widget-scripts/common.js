@@ -39,6 +39,9 @@ const RED_TEXT = dyn('#C2352D', '#FF6B5E');
 const WARN = dyn('#B45309', '#FBBF24');
 const GREEN = dyn('#3DAA5C', '#4CB868');
 const RED = dyn('#DE4A40', '#E5483F');
+// The refresh pill's fill: see-through, so it stays a step off whatever is behind it. iPadOS lays
+// a light sheen over the top of every widget, and a solid grey vanished into it there.
+const PILL = Color.dynamic(new Color('#000000', 0.07), new Color('#FFFFFF', 0.12));
 const SEPARATOR = Color.dynamic(new Color('#0F231A', 0.12), new Color('#FFFFFF', 0.08));
 const WHITE = new Color('#FFFFFF');
 // For drawn images (one colour for light and dark).
@@ -532,13 +535,14 @@ function addRing(parent, size, stroke, fraction, hex) {
 }
 
 /**
- * "Updated 2:49 PM" with ↻ as a pill in the surface's track colour; tapping it reloads the
+ * "Updated 2:49 PM" with ↻ as a pill (see PILL); tapping it reloads the
  * widget. When the numbers are old it says why, in amber: "Offline · 2:49 PM" (wifi.slash),
  * "Couldn't update · 2:49 PM" (triangle) or "Updated Yesterday 2:49 PM". `iconOnly` for tight
- * spots: a 26 pt circle. Drawn here and made tappable with setAction (a plain widget button would
+ * spots: a 26 pt circle. `short` for a narrow row: only the time ("5:02 PM"); the icon still
+ * says offline or failed. Drawn here and made tappable with setAction (a plain widget button would
  * draw the system's own capsule); the tap re-runs the script, which loads fresh numbers.
  */
-function addRefresh(parent, result, surface, iconOnly) {
+function addRefresh(parent, result, surface, iconOnly, short) {
 	const when = result.data ? whenText(result.data.asOf) : '';
 	let icon = 'arrow.clockwise';
 	let label = 'Updated ' + when;
@@ -550,22 +554,32 @@ function addRefresh(parent, result, surface, iconOnly) {
 		label = when ? 'Couldn’t update · ' + when : 'Try again';
 	}
 	const warn = !!result.notice || (!!result.data && !isToday(result.data.asOf));
+	const shown = short && when ? when : label;
 	const color = warn ? WARN : TEXT;
 	const pill = parent.addStack();
-	pill.backgroundColor = surface.track;
+	pill.backgroundColor = PILL;
 	pill.cornerRadius = 13;
 	pill.centerAlignContent();
-	if (iconOnly) pill.size = new Size(26, 26);
-	else {
-		pill.size = new Size(0, 26);
-		pill.setPadding(0, 10, 0, 10);
+	const action = 'Refresh, ' + label.charAt(0).toLowerCase() + label.slice(1);
+	if (iconOnly) {
+		// The circle is drawn by this stack and the tap goes on one inside it.
+		pill.size = new Size(26, 26);
+		const tap = pill.addStack();
+		tap.size = new Size(26, 26);
+		tap.centerAlignContent();
+		// ↻'s arrowhead sticks up and right, so a centred image puts the circle of the arrow
+		// low and left; nudge it up 1.5 pt and right 0.5 pt so the arc sits in the middle.
+		tap.setPadding(0, 1, 3, 0);
+		addSymbol(tap, icon, 12, color);
+		tap.setAction(action, { id: 'refresh' });
+		return pill;
 	}
+	pill.size = new Size(0, 26);
+	pill.setPadding(0, 10, 0, 10);
 	addSymbol(pill, icon, 12, color);
-	if (!iconOnly) {
-		pill.addSpacer(5);
-		addText(pill, label, Font.semiboldSystemFont(11.5), color, 1);
-	}
-	pill.setAction('Refresh, ' + label.charAt(0).toLowerCase() + label.slice(1), { id: 'refresh' });
+	pill.addSpacer(5);
+	addText(pill, shown, Font.semiboldSystemFont(11.5), color, 1);
+	pill.setAction(action, { id: 'refresh' });
 	return pill;
 }
 
@@ -965,6 +979,46 @@ function drawAccessory(widget, a) {
 			addText(row, a.barLabel, Font.mediumSystemFont(11), TEXT, 1);
 		}
 	} else if (a.sub) addText(widget, a.sub, Font.mediumSystemFont(12), TEXT, 1);
+}
+
+/**
+ * The pre-redesign Lock Screen look (kept for Net cash flow by request): plain lines of text the
+ * system tints. `a` = { inline, symbol, circle, title, lines }: the one-line version, the
+ * circular version's symbol and short text, and the rectangular version's title and up to three
+ * lines.
+ */
+function drawAccessoryLines(widget, a) {
+	if (family === 'accessoryInline') {
+		addText(widget, a.inline, Font.systemFont(12), TEXT, 1);
+		return;
+	}
+	if (family === 'accessoryCircular') {
+		widget.addSpacer();
+		const iconRow = widget.addStack();
+		iconRow.addSpacer();
+		const image = iconRow.addImage(symbolImage(a.symbol));
+		image.imageSize = new Size(16, 16);
+		image.tintColor = TEXT;
+		iconRow.addSpacer();
+		const textRow = widget.addStack();
+		textRow.addSpacer();
+		const t = addText(textRow, a.circle, Font.boldSystemFont(12), TEXT, 1);
+		t.minimumScaleFactor = 0.5;
+		textRow.addSpacer();
+		widget.addSpacer();
+		return;
+	}
+	addText(widget, a.title, Font.semiboldSystemFont(12), TEXT, 1);
+	for (let i = 0; i < a.lines.length && i < 3; i++) {
+		const t = addText(
+			widget,
+			a.lines[i],
+			i === 0 ? Font.boldSystemFont(14) : Font.systemFont(12),
+			TEXT,
+			1
+		);
+		t.minimumScaleFactor = 0.7;
+	}
 }
 
 /** A problem on the Lock Screen: just its title (see PROBLEMS). */

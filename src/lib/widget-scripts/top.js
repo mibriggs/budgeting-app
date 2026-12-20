@@ -188,13 +188,13 @@ if (isAccessory) {
 	if (isSmall) {
 		const head = root.addStack();
 		head.centerAlignContent();
+		// The month goes under the total: "Spending · Dec" beside the button was cut to "Spen…".
 		addText(head, 'Spending', Font.semiboldSystemFont(13), TEXT, 1);
-		addText(head, ' · ' + month, Font.semiboldSystemFont(13), surface.muted, 1);
 		head.addSpacer();
 		addRefresh(head, result, surface, true);
 		root.addSpacer();
 		addHero(root, whole(total), 28);
-		addMuted(root, 'spent this month', 12, surface);
+		addMuted(root, 'spent in ' + month, 12, surface);
 		root.addSpacer(8);
 		const rows = categories(data, 6);
 		addStackedBar(root, INNER, 6, barParts(rows), surface.track);
@@ -221,9 +221,11 @@ if (isAccessory) {
 		head.addSpacer();
 		addNumber(head, whole(total), 15);
 		head.addSpacer(8);
-		addRefresh(head, result, surface, true);
+		addRefresh(head, result, surface, false, true);
 		root.addSpacer(8);
-		const rows = categories(data, 3);
+		// As many rows (about 26 pt each) as fit under the header and bar, up to 3.
+		const fit = Math.max(1, Math.min(3, Math.floor((SIZE.height - PAD * 2 - 50) / 26)));
+		const rows = categories(data, fit);
 		addStackedBar(root, INNER, 6, barParts(categories(data, 6)), surface.track);
 		if (data.topCategories.length === 0) addEmpty(root, month);
 		else {
@@ -233,7 +235,7 @@ if (isAccessory) {
 			});
 			for (let i = 0; i < shown.length; i++) {
 				addRow(root, shown[i], INNER, 24, shown[0].spentCents);
-				if (i < shown.length - 1) root.addSpacer(shown.length === 3 ? null : 8);
+				if (i < shown.length - 1) root.addSpacer(shown.length === fit ? null : 8);
 			}
 			root.addSpacer();
 		}
@@ -253,8 +255,10 @@ if (isAccessory) {
 			surface
 		);
 		root.addSpacer(10);
-		const rows = categories(data, 6);
-		addStackedBar(root, INNER, 10, barParts(rows), surface.track);
+		// The bar shows the top 6 and Other; the rows, as many (about 40 pt each) as fit, up to 6.
+		const fit = Math.max(1, Math.min(6, Math.floor((SIZE.height - PAD * 2 - 130) / 40)));
+		const rows = categories(data, fit);
+		addStackedBar(root, INNER, 10, barParts(categories(data, 6)), surface.track);
 		if (data.topCategories.length === 0) addEmpty(root, month);
 		else {
 			root.addSpacer(12);
@@ -263,7 +267,7 @@ if (isAccessory) {
 			});
 			for (let i = 0; i < shown.length; i++) {
 				addRow(root, shown[i], INNER, 28, shown[0].spentCents);
-				if (i < shown.length - 1) root.addSpacer(shown.length === 6 ? null : 10);
+				if (i < shown.length - 1) root.addSpacer(shown.length === fit ? null : 10);
 			}
 			root.addSpacer();
 		}
