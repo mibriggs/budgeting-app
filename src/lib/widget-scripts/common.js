@@ -54,17 +54,25 @@ const SURFACES = {
 	neutral: {
 		background: dyn('#F7F8F7', '#201E1C'),
 		muted: dyn('#5A625C', '#ADA69D'),
-		track: dyn('#E3E7E4', '#34312D')
+		track: dyn('#E3E7E4', '#34312D'),
+		// The chart switch. Light: the track with the selected segment on the surface colour (as in
+		// the mockup). Dark: a darker track and a lighter selected segment, so the choice stands out.
+		switchTrack: Color.dynamic(new Color('#E3E7E4'), new Color('#000000', 0.28)),
+		switchOn: Color.dynamic(new Color('#F7F8F7'), new Color('#FFFFFF', 0.16))
 	},
 	positive: {
 		background: dyn('#E2F2E6', '#18261E'),
 		muted: dyn('#445F4E', '#A2B5A8'),
-		track: dyn('#C8E1CE', '#2A3B31')
+		track: dyn('#C8E1CE', '#2A3B31'),
+		switchTrack: Color.dynamic(new Color('#C8E1CE'), new Color('#000000', 0.28)),
+		switchOn: Color.dynamic(new Color('#E2F2E6'), new Color('#FFFFFF', 0.16))
 	},
 	negative: {
 		background: dyn('#FBEDEB', '#2C1A19'),
 		muted: dyn('#6E4A46', '#CDB0AC'),
-		track: dyn('#F1D7D3', '#44292A')
+		track: dyn('#F1D7D3', '#44292A'),
+		switchTrack: Color.dynamic(new Color('#F1D7D3'), new Color('#000000', 0.28)),
+		switchOn: Color.dynamic(new Color('#FBEDEB'), new Color('#FFFFFF', 0.16))
 	}
 };
 
@@ -562,14 +570,14 @@ function addRefresh(parent, result, surface, iconOnly) {
 }
 
 /**
- * The chart switch: "This month" | "6 months" on the track colour, the chosen one on the
- * widget's surface. Each segment is a stack drawn here and made tappable with setAction (a
+ * The chart switch: "This month" | "6 months", the chosen one on a lighter segment (see
+ * switchTrack and switchOn in SURFACES). Each segment is a stack drawn here and made tappable with setAction (a
  * plain widget button would draw the system's own capsule); the script saves the tap
  * (chartView).
  */
 function addViewSwitch(parent, view, surface) {
 	const track = parent.addStack();
-	track.backgroundColor = surface.track;
+	track.backgroundColor = surface.switchTrack;
 	track.cornerRadius = 13;
 	track.size = new Size(0, 26);
 	track.setPadding(2, 2, 2, 2);
@@ -585,7 +593,7 @@ function addViewSwitch(parent, view, surface) {
 		seg.cornerRadius = 11;
 		seg.setPadding(0, 9, 0, 9);
 		seg.centerAlignContent();
-		if (on) seg.backgroundColor = surface.background;
+		if (on) seg.backgroundColor = surface.switchOn;
 		addText(seg, options[i][1], Font.semiboldSystemFont(11.5), on ? TEXT : surface.muted, 1);
 		seg.setAction(options[i][1] + (on ? ', selected' : ''), { id: options[i][2] });
 	}
