@@ -1,365 +1,367 @@
 // ─── Budget widget ───
-// This month's budgets together as a ring ("$3,044 of $3,400 budget"), all spending beside it
-// (budgets don't cover every category), and the top categories by spending, each in a small ring
-// showing how much of its budget is used: 3 on medium, 5 on large with a note each, and what
-// was spent with no budget. Small shows the ring and the month's numbers. The Lock Screen sizes
-// show the same as text. Design notes: future-plans, "Budget widget" (2026-11-25).
+// This month's budgets together as a ring ("$2,871 of $3,900"), green, or red once the budgeted
+// spending is over the total. Medium lists three budgeted categories with what's left; large
+// adds each category's own ring, the biggest categories with no budget, and what was spent with
+// no budget; iPad's extra large adds a callout when a category is over. Small shows the ring and
+// how many are over. The Lock Screen sizes show a gauge and the same numbers in the system tint.
 // Not a module: joined after common.js (see that file).
 
 const result = await load();
-const BACKGROUND = dyn('#ffffff', '#1c1c1e');
-const CHIP = dyn('#f3f4f6', '#2c2c2e');
-// Ring colours are drawn into images, which can't follow light/dark, so they're ones that read
-// on both backgrounds; the track is the same colour, faint.
-const OK_HEX = '#22c55e';
-const WARN_HEX = '#f59e0b';
-const OVER_HEX = '#ef4444';
-const NONE_HEX = '#8e8e93';
-const OVER = new Color(OVER_HEX);
-// Saved numbers are dimmed: still readable, visibly not current.
-const dim = result.notice ? 0.6 : 1;
+const surface = SURFACES.neutral;
+const shell = newWidget('neutral');
+const root = shell.root;
 
-// Whole dollars with commas ("$3,044"); compact from `compactFrom` cents up ("$12.4K").
-function commas(n) {
-	return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
-function dollars(cents, compactFrom) {
-	if (Math.abs(cents) >= compactFrom) return money(cents);
-	return '$' + commas(Math.round(Math.abs(cents) / 100));
-}
-/** Big figures: whole dollars up to $9,999. */
-function big(cents) {
-	return dollars(cents, 1000000);
-}
-/** Where space is short: whole dollars up to $999, then "$2.3K". */
-function short(cents) {
-	return dollars(cents, 100000);
-}
-function pct(fraction) {
-	return Math.round(fraction * 100) + '%';
-}
-
-/**
- * Over the limit, 80% or more of it used, or fine. Exactly at the limit counts as fine: that's a
- * bill paid in full (rent), not a warning.
- */
-function statusOf(spent, limit) {
-	if (spent > limit) return 'over';
-	if (spent === limit) return 'ok';
-	return spent / limit >= 0.8 ? 'close' : 'ok';
-}
-function hexFor(status) {
-	return status === 'over' ? OVER_HEX : status === 'close' ? WARN_HEX : OK_HEX;
-}
 function hasLimit(c) {
 	return c.limitCents !== null && c.limitCents !== undefined && c.limitCents > 0;
 }
-
-/**
- * A progress ring as an image, `fraction` (0–1, more is a full ring) filled from the top,
- * clockwise. Drawn at 3x so it stays sharp. An arc is a run of short lines, with round dots at
- * both ends for round caps.
- */
-function ringImage(size, stroke, fraction, hex) {
-	const scale = 3;
-	const d = size * scale;
-	const s = stroke * scale;
-	const r = (d - s) / 2;
-	const mid = d / 2;
-	const dc = new DrawContext();
-	dc.size = new Size(d, d);
-	dc.opaque = false;
-	dc.respectScreenScale = false;
-	dc.setLineWidth(s);
-	dc.setStrokeColor(new Color(hex, 0.22 * dim));
-	dc.strokeEllipse(new Rect(s / 2, s / 2, d - s, d - s));
-	const f = Math.max(0, Math.min(1, fraction));
-	if (f > 0) {
-		const color = new Color(hex, dim);
-		const steps = Math.max(2, Math.ceil(f * 120));
-		const points = [];
-		for (let i = 0; i <= steps; i++) {
-			const a = -Math.PI / 2 + 2 * Math.PI * f * (i / steps);
-			points.push(new Point(mid + r * Math.cos(a), mid + r * Math.sin(a)));
-		}
-		const path = new Path();
-		path.addLines(points);
-		dc.addPath(path);
-		dc.setStrokeColor(color);
-		dc.strokePath();
-		dc.setFillColor(color);
-		const ends = [points[0], points[points.length - 1]];
-		for (let i = 0; i < ends.length; i++)
-			dc.fillEllipse(new Rect(ends[i].x - s / 2, ends[i].y - s / 2, s, s));
-	}
-	return dc.getImage();
+function isOver(c) {
+	return hasLimit(c) && c.spentCents > c.limitCents;
+}
+/** "All used", "$89 over" or "$138 left". */
+function status(c) {
+	const left = c.limitCents - c.spentCents;
+	if (left === 0) return 'All used';
+	return left < 0 ? whole(-left) + ' over' : whole(left) + ' left';
+}
+/** Budgeted categories, most spent first. Older servers send no `budgets`: use the top ones. */
+function budgetRows(data) {
+	if (data.budgets) return data.budgets;
+	return data.topCategories.concat(data.moreCategories || []).filter(hasLimit);
+}
+function unbudgetedRows(data) {
+	if (data.unbudgeted) return data.unbudgeted;
+	return data.topCategories.concat(data.moreCategories || []).filter(function (c) {
+		return !hasLimit(c);
+	});
 }
 
-/** A stack with a ring behind it, for text or an icon on top. */
-function addRing(parent, size, stroke, fraction, hex) {
-	const box = parent.addStack();
-	box.size = new Size(size, size);
-	box.backgroundImage = ringImage(size, stroke, fraction, hex);
-	box.centerAlignContent();
-	return box;
+/** The big ring with the share used in it. */
+function addTotalRing(parent, budget, size, stroke, textSize) {
+	const fraction = budget.spentCents / budget.limitCents;
+	const over = budget.spentCents > budget.limitCents;
+	const ring = addRing(parent, size, stroke, fraction, over ? RED_HEX : GREEN_HEX);
+	addNumber(ring, pct(fraction), textSize, over ? RED_TEXT : TEXT);
+	return ring;
 }
-
-/** A category's icon: in a ring when it has a budget, in a plain circle when it doesn't. */
-function addCategoryIcon(parent, c, size) {
-	const iconSize = size < 26 ? 11 : 13;
-	if (!hasLimit(c)) {
-		const chip = addChip(parent, c.sfSymbol, size, CHIP, MUTED);
-		return chip;
-	}
-	const hex = hexFor(statusOf(c.spentCents, c.limitCents));
-	const box = addRing(parent, size, size < 26 ? 2.5 : 3, c.spentCents / c.limitCents, hex);
-	const image = box.addImage(symbolImage(c.sfSymbol, Font.semiboldSystemFont(iconSize)));
-	image.imageSize = new Size(iconSize, iconSize);
-	image.tintColor = new Color(hex);
-	return box;
-}
-
-/** Days left in the month the numbers are for (from `asOf`, e.g. "2026-11-13T…"). */
-function daysLeft(asOf) {
-	const y = Number(asOf.slice(0, 4));
-	const m = Number(asOf.slice(5, 7));
-	const day = Number(asOf.slice(8, 10));
-	return new Date(y, m, 0).getDate() - day;
-}
-
-/** "17 days left · 1:49 PM", or why the numbers are old (common.js's footer, in amber). */
-function addBudgetFooter(parent, res) {
-	if (res.notice || !isToday(res.data.asOf)) return addFooter(parent, res, false);
-	const row = parent.addStack();
-	row.centerAlignContent();
-	const image = row.addImage(symbolImage('clock'));
-	image.imageSize = new Size(9, 9);
-	image.tintColor = MUTED;
-	row.addSpacer(3);
-	const left = daysLeft(res.data.asOf);
-	addText(
-		row,
-		left + (left === 1 ? ' day left · ' : ' days left · ') + whenText(res.data.asOf),
-		Font.mediumSystemFont(10),
-		MUTED,
-		1
+/** A category's icon inside its own 30 pt ring (red when over). */
+function addCategoryRing(parent, c, size) {
+	const over = isOver(c);
+	const hex = over ? RED_HEX : categoryHex(c.colorSlot);
+	const ring = addRing(parent, size, 3, c.spentCents / c.limitCents, hex);
+	addSymbol(
+		ring,
+		c.sfSymbol || 'tag',
+		Math.round(size * 0.42),
+		over ? RED : categoryColor(c.colorSlot)
 	);
-	return row;
+	return ring;
 }
-
-/** Text that's one of the numbers: dimmed with the rest when they're the saved ones. */
-function addFigure(parent, value, font, color) {
-	const t = addText(parent, value, font, color, 1);
-	t.textOpacity = dim;
-	return t;
-}
-
-function addCentered(parent, value) {
-	parent.addSpacer();
+/** Medium rows: name and status over a 4 pt bar. */
+function addSlimRow(parent, c, width) {
 	const row = parent.addStack();
-	row.addSpacer();
-	addText(row, value, Font.systemFont(12), MUTED, 2);
-	row.addSpacer();
-	parent.addSpacer();
+	row.layoutVertically();
+	row.size = new Size(width, 0);
+	if (c.url) row.url = c.url;
+	const line = row.addStack();
+	addText(line, shortName(c.name), Font.semiboldSystemFont(13), TEXT, 1);
+	line.addSpacer();
+	addText(line, status(c), Font.semiboldSystemFont(12), isOver(c) ? RED_TEXT : surface.muted, 1);
+	row.addSpacer(4);
+	addBar(
+		row,
+		width,
+		c.spentCents / c.limitCents,
+		isOver(c) ? RED : categoryColor(c.colorSlot),
+		surface.track,
+		4
+	);
 }
-
-/** A thin line across the widget. */
-function addDivider(parent, width) {
-	const line = parent.addStack();
-	line.size = new Size(width, 1);
-	line.backgroundColor = CHIP;
-}
-
-/** Ring, "spent of budget" and the footer, with all spending at the right. Medium and large. */
-function addHero(parent, data, budget, month, large) {
-	const ringSize = large ? 76 : 44;
-	const hero = parent.addStack();
-	hero.centerAlignContent();
-	const hasBudgets = budget.limitCents > 0;
-	const fraction = hasBudgets ? budget.spentCents / budget.limitCents : 0;
-	const hex = hasBudgets ? hexFor(statusOf(budget.spentCents, budget.limitCents)) : NONE_HEX;
-	const ring = addRing(hero, ringSize, large ? 8 : 5, fraction, hex);
-	addFigure(ring, hasBudgets ? pct(fraction) : '—', Font.semiboldSystemFont(large ? 17 : 12), TEXT);
-	hero.addSpacer(12);
-
-	const words = hero.addStack();
-	words.layoutVertically();
-	// Medium has no title line (room for three rows); the month goes in the budget line.
-	if (large) addText(words, 'Budget · ' + month, Font.semiboldSystemFont(11), MUTED, 1);
-	if (hasBudgets) {
-		addFigure(words, big(budget.spentCents), Font.semiboldSystemFont(large ? 24 : 20), TEXT);
-		addFigure(
-			words,
-			'of ' + big(budget.limitCents) + (large ? ' budget' : ' ' + month + ' budget'),
-			Font.systemFont(12),
-			MUTED
-		);
-	} else {
-		addText(words, 'No budgets set', Font.semiboldSystemFont(15), TEXT, 1);
-		addText(words, 'Settings → Budgets', Font.systemFont(12), MUTED, 1);
-	}
-	words.addSpacer(2);
-	addBudgetFooter(words, result);
-	hero.addSpacer();
-
-	// All spending, at the top right: a fixed-height column with a spacer under it.
-	const right = hero.addStack();
-	right.layoutVertically();
-	right.size = new Size(0, ringSize);
-	const amount = right.addStack();
-	amount.addSpacer();
-	addFigure(amount, big(data.net.expenseCents), Font.semiboldSystemFont(13), TEXT);
-	const label = right.addStack();
-	label.addSpacer();
-	addText(label, 'all spending', Font.systemFont(10), MUTED, 1);
-	right.addSpacer();
-}
-
-/** One category: icon, name (and on large a note under it), "$413 of $400" at the right. */
-function addRow(parent, c, large) {
+/** Large and XL rows: ring around the icon, name and status, "$339 of $250". */
+function addRingRow(parent, c, width) {
 	const row = parent.addStack();
+	row.size = new Size(width, 0);
 	row.centerAlignContent();
-	addCategoryIcon(row, c, large ? 28 : 22);
-	row.addSpacer(large ? 10 : 8);
-	const size = large ? 13 : 12;
+	if (c.url) row.url = c.url;
+	addCategoryRing(row, c, 30);
+	row.addSpacer(10);
 	const words = row.addStack();
 	words.layoutVertically();
-	addText(words, c.name, Font.mediumSystemFont(size), TEXT, 1);
-	if (large) {
-		let note = 'No budget';
-		let color = MUTED;
-		if (hasLimit(c)) {
-			const left = c.limitCents - c.spentCents;
-			const status = statusOf(c.spentCents, c.limitCents);
-			note = left < 0 ? short(-left) + ' over' : left === 0 ? 'All used' : short(left) + ' left';
-			color = status === 'over' ? OVER : status === 'close' ? WARN : MUTED;
-		}
-		addFigure(words, note, Font.systemFont(11), color);
-	}
-	row.addSpacer(8);
-	addFigure(row, short(c.spentCents), Font.semiboldSystemFont(size), TEXT);
-	if (hasLimit(c)) addFigure(row, ' of ' + short(c.limitCents), Font.systemFont(size), MUTED);
-	else if (!large) addText(row, ' no budget', Font.systemFont(size), MUTED, 1);
+	addText(words, shortName(c.name), Font.semiboldSystemFont(14), TEXT, 1);
+	addText(words, status(c), Font.mediumSystemFont(12), isOver(c) ? RED_TEXT : surface.muted, 1);
+	row.addSpacer();
+	addNumber(row, whole(c.spentCents), 14, isOver(c) ? RED_TEXT : TEXT, 'semibold');
+	addText(row, ' of ' + whole(c.limitCents), Font.mediumSystemFont(12), surface.muted, 1);
 }
-
-const widget = new ListWidget();
-if (!isAccessory) {
-	widget.backgroundColor = BACKGROUND;
-	if (isLarge) widget.setPadding(14, 14, 14, 14);
-	else widget.setPadding(12, 12, 12, 12);
+/** A "No budget" chip: icon, name, amount. */
+function addChip(parent, c, width) {
+	const chip = parent.addStack();
+	chip.size = new Size(width, 0);
+	chip.backgroundColor = dynA('#E3E7E4', '#34312D', 0.6);
+	chip.cornerRadius = 10;
+	chip.setPadding(6, 8, 6, 8);
+	chip.centerAlignContent();
+	if (c.url) chip.url = c.url;
+	addCategoryBadge(chip, c, 20);
+	chip.addSpacer(6);
+	const words = chip.addStack();
+	words.layoutVertically();
+	addText(words, shortName(c.name), Font.semiboldSystemFont(11.5), TEXT, 1).minimumScaleFactor =
+		0.8;
+	addNumber(words, whole(c.spentCents), 12, TEXT, 'semibold');
+	return chip;
+}
+function addTotalsLine(parent, label, cents, width) {
+	const line = parent.addStack();
+	if (width) line.size = new Size(width, 0);
+	line.centerAlignContent();
+	addMuted(line, label, 12, surface);
+	line.addSpacer();
+	addNumber(line, whole(cents), 14, TEXT);
+	return line;
+}
+/** "Budget · Dec", "$2,871", "of $3,900" and days left (or "· days left" on one line). */
+function addSummary(parent, data, budget, heroSize, oneLine) {
+	addLabel(parent, 'Budget · ' + monthShort(data));
+	parent.addSpacer(2);
+	addHero(parent, whole(budget.spentCents), heroSize);
+	if (oneLine)
+		addMuted(parent, 'of ' + whole(budget.limitCents) + ' · ' + daysLeftText(data), 12, surface);
+	else {
+		addMuted(parent, 'of ' + whole(budget.limitCents), 12, surface);
+		addMuted(parent, daysLeftText(data), 12, surface);
+	}
+}
+/** No budgets yet: a prompt that opens Budgets. */
+function addSetBudget(parent, data) {
+	const head = parent.addStack();
+	head.centerAlignContent();
+	addBadge(head, 'chart.pie', isSmall ? 30 : 34, surface.track, surface.muted);
+	head.addSpacer();
+	addRefresh(head, result, surface, true);
+	parent.addSpacer();
+	addText(parent, 'Set a budget', Font.semiboldSystemFont(15), TEXT, 1);
+	addMuted(parent, 'All spending ' + whole(data.net.expenseCents), 12, surface);
 }
 
 let url = BASE_URL;
 if (isAccessory) {
-	if (result.problem) drawAccessory(widget, accessoryProblem(result.problem));
+	if (result.problem) drawAccessory(shell.widget, accessoryProblem(result.problem));
 	else {
 		const data = result.data;
-		const month = data.monthLabel.split(' ')[0];
 		const budget = data.budget || { limitCents: 0, spentCents: 0 };
 		const has = budget.limitCents > 0;
-		const share = has ? pct(budget.spentCents / budget.limitCents) : '—';
-		drawAccessory(widget, {
+		const fraction = has ? budget.spentCents / budget.limitCents : 0;
+		drawAccessory(shell.widget, {
 			inline: has
-				? 'Budget ' + share + ' · ' + short(budget.spentCents) + ' of ' + short(budget.limitCents)
-				: 'All spending ' + short(data.net.expenseCents),
+				? 'Budget ' +
+					pct(fraction) +
+					' · ' +
+					whole(budget.spentCents) +
+					' of ' +
+					whole(budget.limitCents)
+				: 'Set a budget',
 			symbol: 'chart.pie',
-			circle: share,
-			title: 'Budget · ' + month + (result.notice ? ' (old)' : ''),
-			lines: has
-				? [
-						big(budget.spentCents) + ' of ' + big(budget.limitCents),
-						'All spending ' + big(data.net.expenseCents)
-					]
-				: ['No budgets set', 'All spending ' + big(data.net.expenseCents)]
+			circle: has
+				? { gauge: fraction, big: pct(fraction), small: monthShort(data) }
+				: { big: '–', small: 'budget' },
+			title: 'Budget',
+			titleRight: daysLeftText(data),
+			big: has ? whole(budget.spentCents) + ' of ' + whole(budget.limitCents) : 'Set a budget',
+			bar: has ? Math.min(1, fraction) : null,
+			sub: 'All spending ' + whole(data.net.expenseCents)
 		});
-		url = data.url;
+		url = (data.urls && data.urls.budgets) || data.url;
 	}
 } else if (result.problem) {
-	url = drawProblem(widget, result.problem, CHIP);
+	url = drawProblem(root, result);
 } else {
 	const data = result.data;
-	const month = data.monthLabel.split(' ')[0];
-	// Missing on a server older than the Budget widget: shown as "No budgets set".
+	// Missing on a server older than the Budget widget: shown as "Set a budget".
 	const budget = data.budget || { limitCents: 0, spentCents: 0 };
-	const rows = data.topCategories.concat(data.moreCategories || []);
+	const has = budget.limitCents > 0;
+	const rows = budgetRows(data);
+	const free = unbudgetedRows(data);
+	const overCount = rows.filter(isOver).length;
+	const notBudgeted = data.net.expenseCents - budget.spentCents;
+	url = (data.urls && data.urls.budgets) || data.url;
 
-	if (isSmall) {
-		const has = budget.limitCents > 0;
-		const fraction = has ? budget.spentCents / budget.limitCents : 0;
-		const header = widget.addStack();
-		addText(header, 'Budget', Font.semiboldSystemFont(12), TEXT, 1);
-		addText(header, ' · ' + month, Font.systemFont(12), MUTED, 1);
-		widget.addSpacer(8);
-		const middle = widget.addStack();
-		middle.centerAlignContent();
-		const ring = addRing(
-			middle,
-			60,
-			7,
-			fraction,
-			has ? hexFor(statusOf(budget.spentCents, budget.limitCents)) : NONE_HEX
-		);
-		addFigure(ring, has ? pct(fraction) : '—', Font.semiboldSystemFont(14), TEXT);
-		middle.addSpacer(10);
-		const words = middle.addStack();
+	if (!has) addSetBudget(root, data);
+	else if (isSmall) {
+		const top = root.addStack();
+		top.centerAlignContent();
+		addTotalRing(top, budget, 62, 7, 15);
+		top.addSpacer();
+		const corner = top.addStack();
+		corner.layoutVertically();
+		corner.size = new Size(0, 62);
+		addRefresh(corner, result, surface, true);
+		corner.addSpacer();
+		root.addSpacer();
+		addHero(root, whole(budget.spentCents), 26);
+		addMuted(root, 'of ' + whole(budget.limitCents) + ' · ' + daysLeftText(data), 11.5, surface);
+		if (overCount > 0) {
+			root.addSpacer(3);
+			const over = root.addStack();
+			over.centerAlignContent();
+			addDot(over, 7, RED);
+			over.addSpacer(5);
+			addText(over, overCount + ' over budget', Font.semiboldSystemFont(12), RED_TEXT, 1);
+		}
+	} else if (isMedium) {
+		const height = SIZE.height - PAD * 2;
+		const row = root.addStack();
+		row.centerAlignContent();
+		addTotalRing(row, budget, 84, 10, 18);
+		row.addSpacer(14);
+		const words = row.addStack();
 		words.layoutVertically();
-		if (has) {
-			addFigure(words, short(budget.spentCents), Font.semiboldSystemFont(17), TEXT);
-			addFigure(words, 'of ' + short(budget.limitCents), Font.systemFont(11), MUTED);
-		} else addText(words, 'No budgets', Font.semiboldSystemFont(13), TEXT, 1);
-		widget.addSpacer();
-		const all = widget.addStack();
-		addText(all, 'All spending', Font.systemFont(11), MUTED, 1);
+		addSummary(words, data, budget, 26, false);
+		row.addSpacer(14);
+		const listWidth = INNER - 84 - 14 - 14 - 96;
+		const list = row.addStack();
+		list.layoutVertically();
+		list.size = new Size(listWidth, height);
+		const head = list.addStack();
+		head.addSpacer();
+		addRefresh(head, result, surface, true);
+		list.addSpacer(4);
+		for (let i = 0; i < rows.length && i < 3; i++) {
+			addSlimRow(list, rows[i], listWidth);
+			if (i < 2) list.addSpacer(8);
+		}
+		list.addSpacer();
+	} else if (!isXL) {
+		const head = root.addStack();
+		head.size = new Size(INNER, 0);
+		head.centerAlignContent();
+		addTotalRing(head, budget, 84, 10, 18);
+		head.addSpacer(14);
+		const words = head.addStack();
+		words.layoutVertically();
+		addSummary(words, data, budget, 28, true);
+		head.addSpacer();
+		const all = head.addStack();
+		all.layoutVertically();
+		all.size = new Size(0, 84);
+		const a1 = all.addStack();
+		a1.addSpacer();
+		addNumber(a1, whole(data.net.expenseCents), 14);
+		const a2 = all.addStack();
+		a2.addSpacer();
+		addMuted(a2, 'all spending', 11, surface);
 		all.addSpacer();
-		addFigure(all, short(data.net.expenseCents), Font.semiboldSystemFont(11), TEXT);
-		widget.addSpacer(2);
-		addBudgetFooter(widget, result);
-	} else if (!isLarge) {
-		// Medium: the month, then the top three categories by spending.
-		addHero(widget, data, budget, month, false);
-		if (rows.length === 0) addCentered(widget, 'No spending yet in ' + month);
-		else {
-			widget.addSpacer();
-			const list = widget.addStack();
-			list.layoutVertically();
-			list.spacing = 4;
-			for (let i = 0; i < rows.length && i < 3; i++) addRow(list, rows[i], false);
-			if (rows.length === 1) widget.addSpacer();
+		root.addSpacer(10);
+		addSeparator(root, INNER);
+		root.addSpacer(10);
+		const shown = Math.min(rows.length, 3);
+		for (let i = 0; i < shown; i++) {
+			addRingRow(root, rows[i], INNER);
+			if (i < shown - 1) root.addSpacer(8);
 		}
-	} else {
-		// Large: the month, then the top five with a note each, then spending with no budget.
-		const width = 338 - 28;
-		addHero(widget, data, budget, month, true);
-		widget.addSpacer(12);
-		addDivider(widget, width);
-		widget.addSpacer(12);
-		const shown = Math.min(rows.length, 5);
-		if (shown === 0) addCentered(widget, 'No spending yet in ' + month);
-		else {
-			for (let i = 0; i < shown; i++) {
-				addRow(widget, rows[i], true);
-				// Five share the height; fewer sit at the top at the same spacing.
-				if (i < shown - 1) {
-					if (shown === 5) widget.addSpacer();
-					else widget.addSpacer(12);
-				}
+		root.addSpacer();
+		if (free.length > 0) {
+			addText(root, 'No budget', Font.semiboldSystemFont(12), surface.muted, 1);
+			root.addSpacer(6);
+			const chips = root.addStack();
+			const count = Math.min(free.length, 3);
+			const chipWidth = (INNER - 8 * 2) / 3;
+			for (let i = 0; i < count; i++) {
+				addChip(chips, free[i], chipWidth);
+				if (i < count - 1) chips.addSpacer(8);
 			}
-			widget.addSpacer();
+			root.addSpacer(8);
 		}
-		widget.addSpacer(10);
-		addDivider(widget, width);
-		widget.addSpacer(8);
-		const foot = widget.addStack();
-		addText(foot, 'Not budgeted', Font.systemFont(11), MUTED, 1);
+		const foot = root.addStack();
+		foot.size = new Size(INNER, 0);
+		foot.centerAlignContent();
+		addMuted(foot, 'Not budgeted', 12, surface);
+		foot.addSpacer(6);
+		addNumber(foot, whole(notBudgeted), 14);
 		foot.addSpacer();
-		addFigure(
-			foot,
-			short(data.net.expenseCents - budget.spentCents),
-			Font.semiboldSystemFont(11),
-			TEXT
-		);
+		addRefresh(foot, result, surface, false);
+	} else {
+		// Extra large: ring and summary | budgets and a callout | no budget and totals.
+		const height = SIZE.height - PAD * 2;
+		const row = root.addStack();
+		const left = row.addStack();
+		left.layoutVertically();
+		left.size = new Size(190, height);
+		addLabel(left, 'Budget · ' + monthShort(data));
+		left.addSpacer();
+		addTotalRing(left, budget, 150, 14, 30);
+		left.addSpacer();
+		addHero(left, whole(budget.spentCents), 34);
+		addMuted(left, 'of ' + whole(budget.limitCents) + ' · ' + daysLeftText(data), 12.5, surface);
+
+		row.addSpacer(20);
+		const rightWidth = 190;
+		const middleWidth = INNER - 190 - 20 - 20 - 1 - 20 - rightWidth;
+		const middle = row.addStack();
+		middle.layoutVertically();
+		middle.size = new Size(middleWidth, height);
+		const mhead = middle.addStack();
+		mhead.size = new Size(middleWidth, 0);
+		mhead.centerAlignContent();
+		addLabel(mhead, 'Budgets');
+		mhead.addSpacer();
+		addRefresh(mhead, result, surface, false);
+		middle.addSpacer(10);
+		const shown = Math.min(rows.length, 5);
+		for (let i = 0; i < shown; i++) {
+			addRingRow(middle, rows[i], middleWidth);
+			if (i < shown - 1) middle.addSpacer(8);
+		}
+		middle.addSpacer();
+		const worst = rows.filter(isOver).sort(function (a, b) {
+			return b.spentCents / b.limitCents - a.spentCents / a.limitCents;
+		})[0];
+		if (worst) {
+			const callout = middle.addStack();
+			callout.size = new Size(middleWidth, 0);
+			callout.backgroundColor = dynA('#DE4A40', '#E5483F', 0.12);
+			callout.cornerRadius = 12;
+			callout.setPadding(8, 10, 8, 10);
+			callout.centerAlignContent();
+			addSymbol(callout, 'exclamationmark.triangle', 13, RED_TEXT);
+			callout.addSpacer(8);
+			addText(
+				callout,
+				shortName(worst.name) +
+					' is ' +
+					pct(worst.spentCents / worst.limitCents - 1) +
+					' over its budget',
+				Font.semiboldSystemFont(12.5),
+				RED_TEXT,
+				2
+			);
+			callout.addSpacer();
+		}
+
+		row.addSpacer(20);
+		addSeparator(row, height, true);
+		row.addSpacer(20);
+		const right = row.addStack();
+		right.layoutVertically();
+		right.size = new Size(rightWidth, height);
+		addText(right, 'No budget', Font.semiboldSystemFont(12), surface.muted, 1);
+		right.addSpacer(8);
+		for (let i = 0; i < free.length && i < 4; i++) {
+			const line = right.addStack();
+			line.size = new Size(rightWidth, 0);
+			line.centerAlignContent();
+			if (free[i].url) line.url = free[i].url;
+			addCategoryBadge(line, free[i], 22);
+			line.addSpacer(8);
+			addText(line, shortName(free[i].name), Font.semiboldSystemFont(13), TEXT, 1);
+			line.addSpacer();
+			addNumber(line, whole(free[i].spentCents), 13, TEXT, 'semibold');
+			right.addSpacer(8);
+		}
+		right.addSpacer();
+		addTotalsLine(right, 'Not budgeted', notBudgeted, rightWidth);
+		right.addSpacer(4);
+		addTotalsLine(right, 'All spending', data.net.expenseCents, rightWidth);
 	}
-	url = data.url;
 }
 
-await finish(widget, url);
+await finish(shell, url);

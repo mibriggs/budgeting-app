@@ -28,6 +28,7 @@ export function listBudgets(userId: string, month: Temporal.PlainYearMonth) {
 			id: expenseCategory.id,
 			name: expenseCategory.name,
 			icon: expenseCategory.icon,
+			colorSlot: expenseCategory.colorSlot,
 			everyday: expenseCategory.everyday,
 			limitCents: inEffect
 		})

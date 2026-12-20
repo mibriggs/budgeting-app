@@ -48,7 +48,7 @@
 		{
 			kind: 'top',
 			icon: ChartBar,
-			about: 'Your 3 biggest categories this month and their share of spending.'
+			about: 'Your biggest categories this month and their share of spending.'
 		},
 		{
 			kind: 'budget',

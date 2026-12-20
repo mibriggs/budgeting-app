@@ -48,6 +48,7 @@ export function spendingByCategory(userId: string, from: PlainDate, to: PlainDat
 			id: expenseCategory.id,
 			name: expenseCategory.name,
 			icon: expenseCategory.icon,
+			colorSlot: expenseCategory.colorSlot,
 			cents: total
 		})
 		.from(expense)
@@ -64,6 +65,16 @@ export async function dailySpending(userId: string, from: PlainDate, to: PlainDa
 		.from(expense)
 		.where(and(eq(expense.userId, userId), between(expense.purchaseDate, from, to)))
 		.groupBy(expense.purchaseDate);
+	return new Map(rows.map((row) => [row.day, row.cents]));
+}
+
+/** Income per day between two dates ('YYYY-MM-DD' → cents), days without income omitted. */
+export async function dailyIncome(userId: string, from: PlainDate, to: PlainDate) {
+	const rows = await db
+		.select({ day: sql<string>`${income.receivedDate}`, cents: cents(income.amountCents) })
+		.from(income)
+		.where(and(eq(income.userId, userId), between(income.receivedDate, from, to)))
+		.groupBy(income.receivedDate);
 	return new Map(rows.map((row) => [row.day, row.cents]));
 }
 

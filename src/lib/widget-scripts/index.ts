@@ -28,7 +28,8 @@ export function widgetScript(kind: WidgetKind, baseUrl: string, token?: string):
 		'// Your widget token (keep it private; revoke it in Settings → Widget if it leaks).',
 		`const TOKEN = '${token ?? 'PASTE_TOKEN_HERE'}';`,
 		`const BASE_URL = '${baseUrl.replace(/\/+$/, '')}';`,
-		"// Size shown when you run the script in the Scriptable app: 'small', 'medium' or 'large'.",
+		"// Size shown when you run the script in the Scriptable app: 'small', 'medium', 'large' or",
+		"// 'extraLarge' (iPad).",
 		"const PREVIEW = 'medium';",
 		...(kind === 'top'
 			? [

@@ -51,11 +51,19 @@ export const expenseCategory = sqliteTable(
 		// "Everyday" spending is spread through the month (groceries, eating out), so budgets
 		// compare it to the month's pace. Off for bills paid once a month (rent, subscriptions).
 		everyday: integer('everyday', { mode: 'boolean' }).notNull().default(true),
+		// Widget colour, 1–15 (see colorSlot in src/lib/category-colors.ts). Given when the category is
+		// made (the lowest free one) and kept for good, so a colour never changes with rank. Null
+		// (16th category and up) shows the grey "Other" colour.
+		colorSlot: integer('color_slot'),
 		archivedAt: integer('archived_at', { mode: 'timestamp_ms' }),
 		...timestamps
 	},
 	(t) => [
 		uniqueIndex('expense_category_user_name_unique').on(t.userId, sql`lower(${t.name})`),
+		check(
+			'expense_category_color_slot_range',
+			sql`${t.colorSlot} IS NULL OR ${t.colorSlot} BETWEEN 1 AND 15`
+		),
 		// Target for the composite foreign keys below.
 		unique('expense_category_id_user_unique').on(t.id, t.userId),
 		check('expense_category_name_not_blank', notBlank(t.name)),

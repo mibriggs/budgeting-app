@@ -2,6 +2,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import { CATEGORY_NAME_MAX, NEW_CATEGORY_PREFIX, type KindChanges } from '#lib/category-changes.ts';
 import { isCategoryIconName } from '#lib/category-icons.ts';
+import { freeColorSlots } from '#lib/category-colors.ts';
 import { categoryNameKey, tidyCategoryName } from '#lib/category-name.ts';
 import { db } from '#lib/server/db/index.ts';
 import { expenseCategory, incomeCategory } from '#lib/server/db/schema.ts';
@@ -169,13 +170,37 @@ export async function planCategoryChanges(
 				.set({ name: `~${r.id}` })
 				.where(mine(r.id))
 		);
+	// New expense categories take the lowest free widget colour slots. A deleted category frees its
+	// slot; an archived one keeps it (it may be restored).
+	const added = active.filter((r) => isNew(r.id));
+	let slots: (number | null)[] = [];
+	if (kind === 'expense' && added.length > 0) {
+		const deleted = new Set(changes.remove.filter((id) => !inUse(byId.get(id)!)));
+		const taken = await db
+			.select({ id: expenseCategory.id, slot: expenseCategory.colorSlot })
+			.from(expenseCategory)
+			.where(eq(expenseCategory.userId, userId));
+		slots = freeColorSlots(
+			taken.filter((t) => !deleted.has(t.id)).map((t) => t.slot),
+			added.length
+		);
+	}
 	// Stored order isn't returned, so every kept row is written with its position; unchanged rows
 	// in an unchanged order still cost one cheap update each.
 	active.forEach((r, sortOrder) => {
+		if (!isNew(r.id)) {
+			writes.push(
+				db.update(table).set({ name: r.name, icon: r.icon, sortOrder }).where(mine(r.id))
+			);
+			return;
+		}
+		const values = { userId, name: r.name, icon: r.icon, sortOrder };
 		writes.push(
-			isNew(r.id)
-				? db.insert(table).values({ userId, name: r.name, icon: r.icon, sortOrder })
-				: db.update(table).set({ name: r.name, icon: r.icon, sortOrder }).where(mine(r.id))
+			kind === 'expense'
+				? db
+						.insert(expenseCategory)
+						.values({ ...values, colorSlot: slots[added.indexOf(r)] ?? null })
+				: db.insert(table).values(values)
 		);
 	});
 	changes.restore.forEach((id, i) => {

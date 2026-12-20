@@ -1,3 +1,4 @@
+import { COLOR_SLOTS } from '#lib/category-colors.ts';
 import type { CategoryIconName } from '#lib/category-icons.ts';
 import { db } from '#lib/server/db/index.ts';
 import { expenseCategory, incomeCategory } from '#lib/server/db/schema.ts';
@@ -41,7 +42,15 @@ export async function createDefaultCategories(userId: string) {
 	await db.batch([
 		db
 			.insert(expenseCategory)
-			.values(DEFAULT_EXPENSE_CATEGORIES.map((c, sortOrder) => ({ userId, ...c, sortOrder })))
+			.values(
+				DEFAULT_EXPENSE_CATEGORIES.map((c, sortOrder) => ({
+					userId,
+					...c,
+					sortOrder,
+					// Widget colours in list order: the first 15 get slots 1–15, the rest the grey "Other".
+					colorSlot: sortOrder < COLOR_SLOTS ? sortOrder + 1 : null
+				}))
+			)
 			.onConflictDoNothing(),
 		db
 			.insert(incomeCategory)

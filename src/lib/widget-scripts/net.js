@@ -1,200 +1,226 @@
 // ─── Net cash flow widget ───
-// Up arrow (green) when you earned more than you spent this month, down (red) when you spent
-// more; the amount is shown without a sign. Medium adds Earned and Spent bars; large adds a
-// chart of the last 6 months below that; the Lock Screen sizes show the numbers as text.
+// This month's earned minus spent. Green surface with an up arrow when you earned at least as
+// much as you spent, red with a down arrow when you spent more. Medium adds Earned and Spent
+// bars; large and iPad's extra large add a chart with a "This month | 6 months" switch and the
+// month's stats; the Lock Screen sizes show the same in the system tint.
 // Not a module: joined after common.js (see that file).
 
+const view = chartView();
 const result = await load();
-const net = result.data ? result.data.net : null;
-const direction = !net || net.netCents === 0 ? 'flat' : net.netCents > 0 ? 'up' : 'down';
-const BACKGROUNDS = {
-	up: dyn('#ecfdf3', '#12261b'),
-	down: dyn('#fef2f2', '#2b1515'),
-	flat: dyn('#ffffff', '#1c1c1e')
-};
-const CHIP = dyn('#f3f4f6', '#2c2c2e');
-// Saved numbers are dimmed: still readable, visibly not current.
-const dim = result.notice ? 0.6 : 1;
+const data = result.data;
+const net = data ? data.net : null;
+// No transactions yet: neutral, no badge, "$0.00".
+const empty = !!net && net.incomeCents === 0 && net.expenseCents === 0;
+const negative = !!net && net.netCents < 0;
+const surfaceName = !net || empty ? 'neutral' : negative ? 'negative' : 'positive';
+const surface = SURFACES[surfaceName];
+const shell = newWidget(surfaceName);
+const root = shell.root;
 
-const widget = new ListWidget();
-if (!isAccessory) {
-	widget.backgroundColor = BACKGROUNDS[result.problem ? 'flat' : direction];
-	widget.setPadding(14, 14, 14, 14);
+function netText() {
+	return (negative ? '\u2212' : '') + exact(net.netCents);
 }
-
-function addArrow(parent) {
-	const name = direction === 'up' ? 'arrow.up' : direction === 'down' ? 'arrow.down' : 'minus';
-	const accent = direction === 'up' ? UP : direction === 'down' ? DOWN : MUTED;
-	return addChip(parent, name, 36, accent, WHITE);
-}
-
-function addAmount(parent, size) {
-	const t = addText(parent, money(net.netCents), Font.boldSystemFont(size), TEXT, 1);
-	t.minimumScaleFactor = 0.5;
-	t.textOpacity = dim;
-	return t;
-}
-
-/**
- * Large only: the last 6 months, earned (green) beside spent (red), this month last and in
- * bold, with each month's net under it.
- */
-function addMonths(parent, months) {
-	parent.addSpacer(12);
-	const rule = parent.addStack();
-	rule.size = new Size(0, 1);
-	rule.backgroundColor = CHIP;
-	parent.addSpacer(8);
-
-	const head = parent.addStack();
-	head.centerAlignContent();
-	addText(head, 'Last 6 months', Font.semiboldSystemFont(12), TEXT, 1);
-	head.addSpacer();
-	const legend = [
-		['Earned', UP],
-		['Spent', DOWN]
-	];
-	for (let i = 0; i < legend.length; i++) {
-		const dot = head.addStack();
-		dot.size = new Size(6, 6);
-		dot.cornerRadius = 3;
-		dot.backgroundColor = legend[i][1];
-		head.addSpacer(3);
-		addText(head, legend[i][0], Font.systemFont(10), MUTED, 1);
-		if (i === 0) head.addSpacer(8);
+function addArrow(parent, size) {
+	if (empty) {
+		const blank = parent.addStack();
+		blank.size = new Size(size, size);
+		return blank;
 	}
-	parent.addSpacer(6);
-
-	const CHART = 90;
-	let most = 1;
-	for (let i = 0; i < months.length; i++)
-		most = Math.max(most, months[i].incomeCents, months[i].expenseCents);
-	const height = function (cents) {
-		return cents > 0 ? Math.max(2, Math.round((cents / most) * CHART)) : 0;
+	return addBadge(parent, negative ? 'arrow.down' : 'arrow.up', size, negative ? RED : GREEN);
+}
+function addNet(parent, size) {
+	return addHero(parent, netText(), size, negative ? RED_TEXT : TEXT);
+}
+/** "Earned $4.6K" over a green bar, "Spent $3.9K" over a red one; the larger fills the bar. */
+function addBars(parent, width, format) {
+	const most = Math.max(net.incomeCents, net.expenseCents, 1);
+	const lines = [
+		['Earned', net.incomeCents, GREEN],
+		['Spent', net.expenseCents, RED]
+	];
+	for (let i = 0; i < lines.length; i++) {
+		const line = parent.addStack();
+		line.size = new Size(width, 0);
+		line.centerAlignContent();
+		addMuted(line, lines[i][0], 12, surface);
+		line.addSpacer();
+		addNumber(line, format(lines[i][1]), 13, TEXT);
+		parent.addSpacer(4);
+		addBar(parent, width, lines[i][1] / most, lines[i][2], surface.track, 8);
+		if (i === 0) parent.addSpacer(10);
+	}
+}
+/** Saved (net ÷ earned), Avg / day and Days left. `which` picks some of them. */
+function addStats(parent, which) {
+	const d = monthDays(data);
+	const all = {
+		saved: [
+			'Saved',
+			net.incomeCents > 0 ? pct(net.netCents / net.incomeCents) : '–',
+			negative ? RED_TEXT : GREEN_TEXT
+		],
+		avg: ['Avg / day', whole(net.expenseCents / Math.max(1, d.elapsed)), TEXT],
+		left: ['Days left', String(d.inMonth - d.elapsed), TEXT]
 	};
-
-	const chart = parent.addStack();
-	for (let i = 0; i < months.length; i++) {
-		const m = months[i];
-		const isNow = i === months.length - 1;
-		const col = chart.addStack();
+	for (let i = 0; i < which.length; i++) {
+		const s = all[which[i]];
+		const col = parent.addStack();
 		col.layoutVertically();
-		const bars = col.addStack();
-		bars.size = new Size(40, CHART);
-		bars.bottomAlignContent();
-		bars.addSpacer();
-		const pair = [
-			[m.incomeCents, UP],
-			[m.expenseCents, DOWN]
-		];
-		for (let j = 0; j < pair.length; j++) {
-			const b = bars.addStack();
-			b.size = new Size(10, height(pair[j][0]));
-			b.cornerRadius = 2;
-			b.backgroundColor = pair[j][1];
-			if (j === 0) bars.addSpacer(2);
-		}
-		bars.addSpacer();
-		col.addSpacer(3);
-		const labelRow = col.addStack();
-		labelRow.size = new Size(40, 0);
-		labelRow.addSpacer();
-		addText(
-			labelRow,
-			m.label,
-			isNow ? Font.semiboldSystemFont(10) : Font.systemFont(10),
-			isNow ? TEXT : MUTED,
-			1
-		);
-		labelRow.addSpacer();
-		const netRow = col.addStack();
-		netRow.size = new Size(40, 0);
-		netRow.addSpacer();
-		const diff = m.incomeCents - m.expenseCents;
-		const t = addText(
-			netRow,
-			(diff >= 0 ? '+' : '−') + money(diff),
-			Font.systemFont(9),
-			diff >= 0 ? UP : DOWN,
-			1
-		);
-		t.minimumScaleFactor = 0.6;
-		t.textOpacity = dim;
-		netRow.addSpacer();
-		if (i < months.length - 1) chart.addSpacer();
+		addText(col, s[0], Font.semiboldSystemFont(11.5), surface.muted, 1);
+		col.addSpacer(2);
+		addNumber(col, s[1], 17, s[2]);
+		if (i < which.length - 1) parent.addSpacer(20);
+	}
+}
+/** Badge, label, net and a line under it: the hero block every size starts from. */
+function addHeroBlock(parent, badge, size, under) {
+	addArrow(parent, badge);
+	parent.addSpacer();
+	addLabel(parent, 'Net cash flow');
+	addNet(parent, size);
+	if (under) {
+		parent.addSpacer(2);
+		addMuted(parent, under, 12.5, surface);
 	}
 }
 
 let url = BASE_URL;
 if (isAccessory) {
-	if (result.problem) drawAccessory(widget, accessoryProblem(result.problem));
+	if (result.problem) drawAccessory(shell.widget, accessoryProblem(result.problem));
 	else {
-		const arrow = direction === 'up' ? '↑ ' : direction === 'down' ? '↓ ' : '';
-		const month = result.data.monthLabel.split(' ')[0];
-		drawAccessory(widget, {
-			inline: arrow + money(net.netCents) + ' net · ' + month,
-			symbol: direction === 'up' ? 'arrow.up' : direction === 'down' ? 'arrow.down' : 'minus',
-			circle: money(net.netCents),
-			title: 'Net cash flow · ' + month + (result.notice ? ' (old)' : ''),
-			lines: [
-				arrow + money(net.netCents),
-				'Earned ' + money(net.incomeCents) + ' · Spent ' + money(net.expenseCents)
-			]
+		const month = monthShort(data);
+		const symbol = negative ? 'arrow.down' : 'arrow.up';
+		const spent = net.incomeCents > 0 ? net.expenseCents / net.incomeCents : null;
+		drawAccessory(shell.widget, {
+			inline: netText() + ' net · ' + month,
+			symbol: symbol,
+			circle: { big: (negative ? '\u2212' : '') + whole(net.netCents), small: 'net' },
+			title: 'Net cash flow',
+			big: netText(),
+			bar: spent === null ? null : Math.min(1, spent),
+			barLabel: spent === null ? null : pct(spent) + ' spent',
+			sub: 'Spent ' + whole(net.expenseCents)
 		});
-		url = result.data.url;
+		url = (data.urls && data.urls.overview) || data.url;
 	}
 } else if (result.problem) {
-	url = drawProblem(widget, result.problem, CHIP);
+	url = drawProblem(root, result);
 } else if (isSmall) {
-	// Arrow on its own row; the title gets the full width below it (beside the arrow, Scriptable
-	// cut it off as "Net cash…" instead of wrapping it).
-	addArrow(widget);
-	widget.addSpacer();
-	const title = addText(widget, 'Net cash flow', Font.semiboldSystemFont(12), TEXT, 1);
-	title.minimumScaleFactor = 0.8;
-	addAmount(widget, 34);
-	widget.addSpacer(2);
-	addText(widget, result.data.monthLabel, Font.systemFont(12), MUTED, 1);
-	widget.addSpacer(4);
-	addFooter(widget, result, false);
-	url = result.data.url;
-} else {
-	const row = widget.addStack();
+	const top = root.addStack();
+	top.centerAlignContent();
+	addArrow(top, 30);
+	top.addSpacer();
+	addRefresh(top, result, surface, true);
+	root.addSpacer();
+	addLabel(root, 'Net cash flow');
+	addNet(root, 28);
+	root.addSpacer(2);
+	const both = root.addStack();
+	addText(
+		both,
+		'+' + compact(net.incomeCents),
+		Font.semiboldRoundedSystemFont(12.5),
+		GREEN_TEXT,
+		1
+	);
+	both.addSpacer(8);
+	addText(
+		both,
+		'\u2212' + compact(net.expenseCents),
+		Font.semiboldRoundedSystemFont(12.5),
+		RED_TEXT,
+		1
+	);
+} else if (!isXL) {
+	// Medium, and the top of Large.
+	const topHeight = isMedium ? SIZE.height - PAD * 2 : 112;
+	const row = root.addStack();
 	const left = row.addStack();
 	left.layoutVertically();
-	left.size = new Size(130, 0);
-	addArrow(left);
-	left.addSpacer();
-	addText(left, 'Net cash flow', Font.semiboldSystemFont(12), TEXT, 1);
-	addAmount(left, 30);
-	left.addSpacer(2);
-	addText(left, result.data.monthLabel, Font.systemFont(12), MUTED, 1);
-
+	left.size = new Size(150, topHeight);
+	addHeroBlock(left, 34, 30, data.monthLabel);
 	row.addSpacer(16);
+	const rightWidth = INNER - 150 - 16;
 	const right = row.addStack();
 	right.layoutVertically();
+	right.size = new Size(rightWidth, topHeight);
+	if (!isMedium) right.addSpacer();
+	addBars(right, rightWidth, isMedium ? compact : whole);
 	right.addSpacer();
-	const most = Math.max(net.incomeCents, net.expenseCents, 1);
-	const lines = [
-		['Earned', net.incomeCents, UP],
-		['Spent', net.expenseCents, DOWN]
-	];
-	for (let i = 0; i < lines.length; i++) {
-		const line = right.addStack();
-		addText(line, lines[i][0], Font.systemFont(12), MUTED, 1);
-		line.addSpacer();
-		addText(line, money(lines[i][1]), Font.semiboldSystemFont(12), TEXT, 1).textOpacity = dim;
-		right.addSpacer(4);
-		addBar(right, 156, lines[i][1] / most, lines[i][2], CHIP);
-		right.addSpacer(10);
+	if (isMedium) {
+		const foot = right.addStack();
+		foot.addSpacer();
+		addRefresh(foot, result, surface, false);
+	} else {
+		root.addSpacer(12);
+		const chartHeight = Math.max(48, SIZE.height - 300);
+		addChartSection(
+			root,
+			data,
+			view,
+			INNER,
+			view === 'six' ? chartHeight : chartHeight + 18,
+			surface
+		);
+		root.addSpacer();
+		addSeparator(root, INNER);
+		root.addSpacer(10);
+		const stats = root.addStack();
+		stats.size = new Size(INNER, 0);
+		stats.centerAlignContent();
+		addStats(stats, ['saved', 'avg', 'left']);
+		stats.addSpacer();
+		addRefresh(stats, result, surface, false);
 	}
-	right.addSpacer();
-	const foot = right.addStack();
-	foot.addSpacer();
-	addFooter(foot, result, false);
-	if (isLarge && result.data.months && result.data.months.length > 0)
-		addMonths(widget, result.data.months);
-	url = result.data.url;
-}
+} else {
+	// Extra large: hero | chart | bars and stats.
+	const height = SIZE.height - PAD * 2;
+	const row = root.addStack();
+	const left = row.addStack();
+	left.layoutVertically();
+	left.size = new Size(200, height);
+	addHeroBlock(left, 38, 40, data.monthLabel + ' · ' + daysLeftText(data));
+	left.addSpacer(6);
+	const both = left.addStack();
+	addText(both, '+' + whole(net.incomeCents), Font.semiboldRoundedSystemFont(14), GREEN_TEXT, 1);
+	both.addSpacer(10);
+	addText(
+		both,
+		'\u2212' + whole(net.expenseCents),
+		Font.semiboldRoundedSystemFont(14),
+		RED_TEXT,
+		1
+	);
+	left.addSpacer(14);
+	addRefresh(left, result, surface, false);
 
-await finish(widget, url);
+	const rightWidth = 170;
+	const middleWidth = INNER - 200 - 20 - 20 - 1 - 20 - rightWidth;
+	row.addSpacer(20);
+	const middle = row.addStack();
+	middle.layoutVertically();
+	middle.size = new Size(middleWidth, height);
+	const chartHeight = Math.min(150, height - 120);
+	addChartSection(
+		middle,
+		data,
+		view,
+		middleWidth,
+		view === 'six' ? chartHeight : chartHeight + 18,
+		surface
+	);
+	middle.addSpacer();
+	row.addSpacer(20);
+	addSeparator(row, height, true);
+	row.addSpacer(20);
+	const right = row.addStack();
+	right.layoutVertically();
+	right.size = new Size(rightWidth, height);
+	addBars(right, rightWidth, whole);
+	right.addSpacer();
+	const stats = right.addStack();
+	addStats(stats, ['saved', 'avg']);
+}
+if (data) url = (data.urls && data.urls.overview) || data.url;
+
+await finish(shell, url);

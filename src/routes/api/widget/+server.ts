@@ -2,7 +2,12 @@ import { eq } from 'drizzle-orm';
 import { json } from '@sveltejs/kit';
 import { Temporal } from '#lib/dates.ts';
 import { userIdForToken } from '#lib/server/api-token.ts';
-import { monthlyTotals, spendingByCategory } from '#lib/server/budget/dashboard.ts';
+import {
+	dailyIncome,
+	dailySpending,
+	monthlyTotals,
+	spendingByCategory
+} from '#lib/server/budget/dashboard.ts';
 import { listBudgets } from '#lib/server/budget/limits.ts';
 import { generateDueCharges } from '#lib/server/budget/recurring.ts';
 import { db } from '#lib/server/db/index.ts';
@@ -36,13 +41,33 @@ export type WidgetResponse = {
 	 * `net.expenseCents - budget.spentCents`. Both 0 when no budgets are set.
 	 */
 	budget: { limitCents: number; spentCents: number };
+	/**
+	 * Every category with a budget this month (spent in or not), most spent first (ties: bigger
+	 * budget, then name). For the Budget widget's rows.
+	 */
+	budgets: WidgetCategory[];
+	/** The biggest categories with spending but no budget, most spent first, up to 5. */
+	unbudgeted: WidgetCategory[];
+	/**
+	 * This month day by day up to today: running totals earned and spent, for the "This month"
+	 * chart. `day` 1 is the 1st.
+	 */
+	daily: { day: number; earnedCents: number; spentCents: number }[];
+	days: { inMonth: number; elapsed: number };
 	/** What tapping the widget opens. */
 	url: string;
+	/** Where each widget's tap goes: month overview, spending by category, budgets. */
+	urls: { overview: string; categories: string; budgets: string };
 };
 
 type WidgetCategory = {
 	rank: number;
+	id: string;
 	name: string;
+	/** Widget colour 1–15, or null for the grey "Other" (see src/lib/category-colors.ts). */
+	colorSlot: number | null;
+	/** This category's spending on the transactions page. */
+	url: string;
 	sfSymbol: string;
 	spentCents: number;
 	/** Of all expenses this month, 0 to 1. */
@@ -87,32 +112,49 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	// Same as the pages that show spending: add any recurring charge that's due first.
 	await generateDueCharges(userId, today);
 	const firstMonth = start.subtract({ months: MONTHS - 1 });
-	const [totals, spending, budgets] = await Promise.all([
+	const [totals, spending, budgets, spentByDay, earnedByDay] = await Promise.all([
 		monthlyTotals(userId, firstMonth, end),
 		spendingByCategory(userId, start, end),
-		listBudgets(userId, start.toPlainYearMonth())
+		listBudgets(userId, start.toPlainYearMonth()),
+		dailySpending(userId, start, today),
+		dailyIncome(userId, start, today)
 	]);
 	const limitById = new Map(budgets.map((b) => [b.id, b.limitCents]));
+	const categoryUrl = (id: string) =>
+		`${url.origin}/transactions?category=${encodeURIComponent(id)}`;
+	const widgetCategory = (
+		c: { id: string; name: string; icon: string | null; colorSlot: number | null },
+		spentCents: number,
+		rank: number
+	): WidgetCategory => {
+		const limit = limitById.get(c.id) ?? null;
+		return {
+			rank,
+			id: c.id,
+			name: c.name,
+			colorSlot: c.colorSlot,
+			url: categoryUrl(c.id),
+			sfSymbol: sfSymbolFor(c.icon),
+			spentCents,
+			shareOfSpending: expenseCents > 0 ? Math.round((spentCents / expenseCents) * 1000) / 1000 : 0,
+			limitCents: limit,
+			leftCents: limit === null ? null : limit - spentCents
+		};
+	};
 
 	const month = today.toPlainYearMonth().toString();
 	const incomeCents = totals.incomes.get(month) ?? 0;
 	const expenseCents = totals.expenses.get(month) ?? 0;
-	const top = spending
+	// Most spent first; ties go to the bigger budget, then by name.
+	const ranked = spending
 		.filter((s) => s.cents > 0)
-		.sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name))
-		.slice(0, MAX_CATEGORIES)
-		.map((s, i) => ({
-			rank: i + 1,
-			name: s.name,
-			sfSymbol: sfSymbolFor(s.icon),
-			spentCents: s.cents,
-			shareOfSpending: expenseCents > 0 ? Math.round((s.cents / expenseCents) * 1000) / 1000 : 0,
-			limitCents: limitById.get(s.id) ?? null,
-			leftCents: (() => {
-				const limit = limitById.get(s.id);
-				return limit === null || limit === undefined ? null : limit - s.cents;
-			})()
-		}));
+		.sort(
+			(a, b) =>
+				b.cents - a.cents ||
+				(limitById.get(b.id) ?? -1) - (limitById.get(a.id) ?? -1) ||
+				a.name.localeCompare(b.name)
+		);
+	const top = ranked.slice(0, MAX_CATEGORIES).map((s, i) => widgetCategory(s, s.cents, i + 1));
 	let budgetLimit = 0;
 	let budgetSpent = 0;
 	const spentById = new Map(spending.map((s) => [s.id, s.cents]));
@@ -120,6 +162,32 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		if (b.limitCents === null) continue;
 		budgetLimit += b.limitCents;
 		budgetSpent += spentById.get(b.id) ?? 0;
+	}
+
+	const budgeted = budgets
+		.filter((b) => b.limitCents !== null)
+		.map((b) => ({ b, spent: spentById.get(b.id) ?? 0 }))
+		.sort(
+			(x, y) =>
+				y.spent - x.spent ||
+				(y.b.limitCents ?? 0) - (x.b.limitCents ?? 0) ||
+				x.b.name.localeCompare(y.b.name)
+		)
+		.map((x, i) => widgetCategory(x.b, x.spent, i + 1));
+	const unbudgeted = ranked
+		.filter((s) => (limitById.get(s.id) ?? null) === null)
+		.slice(0, 5)
+		.map((s, i) => widgetCategory(s, s.cents, i + 1));
+
+	// Running totals, day 1 to today.
+	const daily: WidgetResponse['daily'] = [];
+	let earned = 0;
+	let spent = 0;
+	for (let day = 1; day <= today.day; day++) {
+		const key = start.with({ day }).toString();
+		earned += earnedByDay.get(key) ?? 0;
+		spent += spentByDay.get(key) ?? 0;
+		daily.push({ day, earnedCents: earned, spentCents: spent });
 	}
 
 	const months = Array.from({ length: MONTHS }, (_, i) => {
@@ -142,7 +210,16 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		moreCategories: top.slice(TOP),
 		months,
 		budget: { limitCents: budgetLimit, spentCents: budgetSpent },
-		url: `${url.origin}/`
+		budgets: budgeted,
+		unbudgeted,
+		daily,
+		days: { inMonth: start.daysInMonth, elapsed: today.day },
+		url: `${url.origin}/`,
+		urls: {
+			overview: `${url.origin}/`,
+			categories: `${url.origin}/transactions`,
+			budgets: `${url.origin}/settings/budgets`
+		}
 	};
 	return json(body, { headers: noStore });
 };
