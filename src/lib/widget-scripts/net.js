@@ -178,7 +178,11 @@ if (isAccessory) {
 	const row = root.addStack();
 	const left = row.addStack();
 	left.layoutVertically();
-	left.size = new Size(200, height);
+	// Columns in proportion to the width (iPad widths run from about 615 to 770 pt).
+	const leftWidth = Math.round(INNER * 0.27);
+	const rightWidth = Math.round(INNER * 0.22);
+	const middleWidth = INNER - leftWidth - rightWidth - 61;
+	left.size = new Size(leftWidth, height);
 	addHeroBlock(left, 38, 40, data.monthLabel + ' · ' + daysLeftText(data));
 	left.addSpacer(6);
 	const both = left.addStack();
@@ -194,13 +198,11 @@ if (isAccessory) {
 	left.addSpacer(14);
 	addRefresh(left, result, surface, false);
 
-	const rightWidth = 170;
-	const middleWidth = INNER - 200 - 20 - 20 - 1 - 20 - rightWidth;
 	row.addSpacer(20);
 	const middle = row.addStack();
 	middle.layoutVertically();
 	middle.size = new Size(middleWidth, height);
-	const chartHeight = Math.min(150, height - 120);
+	const chartHeight = Math.min(150, height - (middleWidth >= 270 ? 120 : 140));
 	addChartSection(
 		middle,
 		data,

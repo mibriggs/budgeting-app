@@ -285,17 +285,19 @@ if (isAccessory) {
 		const row = root.addStack();
 		const left = row.addStack();
 		left.layoutVertically();
-		left.size = new Size(190, height);
+		// Columns in proportion to the width (iPad widths run from about 615 to 770 pt).
+		const leftWidth = Math.round(INNER * 0.25);
+		const rightWidth = Math.round(INNER * 0.24);
+		const middleWidth = INNER - leftWidth - rightWidth - 61;
+		left.size = new Size(leftWidth, height);
 		addLabel(left, 'Budget · ' + monthShort(data));
 		left.addSpacer();
-		addTotalRing(left, budget, 150, 14, 30);
+		addTotalRing(left, budget, Math.min(150, height - 110, leftWidth), 14, 30);
 		left.addSpacer();
 		addHero(left, whole(budget.spentCents), 34);
 		addMuted(left, 'of ' + whole(budget.limitCents) + ' · ' + daysLeftText(data), 12.5, surface);
 
 		row.addSpacer(20);
-		const rightWidth = 190;
-		const middleWidth = INNER - 190 - 20 - 20 - 1 - 20 - rightWidth;
 		const middle = row.addStack();
 		middle.layoutVertically();
 		middle.size = new Size(middleWidth, height);
@@ -306,15 +308,17 @@ if (isAccessory) {
 		mhead.addSpacer();
 		addRefresh(mhead, result, surface, false);
 		middle.addSpacer(10);
-		const shown = Math.min(rows.length, 5);
+		const worst = rows.filter(isOver).sort(function (a, b) {
+			return b.spentCents / b.limitCents - a.spentCents / a.limitCents;
+		})[0];
+		// As many rows (38 pt each) as fit under the header and above the callout, up to 5.
+		const fit = Math.floor((height - 36 - (worst ? 48 : 0) + 8) / 38);
+		const shown = Math.min(rows.length, 5, Math.max(1, fit));
 		for (let i = 0; i < shown; i++) {
 			addRingRow(middle, rows[i], middleWidth);
 			if (i < shown - 1) middle.addSpacer(8);
 		}
 		middle.addSpacer();
-		const worst = rows.filter(isOver).sort(function (a, b) {
-			return b.spentCents / b.limitCents - a.spentCents / a.limitCents;
-		})[0];
 		if (worst) {
 			const callout = middle.addStack();
 			callout.size = new Size(middleWidth, 0);

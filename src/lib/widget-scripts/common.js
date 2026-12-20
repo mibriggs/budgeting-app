@@ -20,7 +20,8 @@ const family = String(config.widgetFamily || PREVIEW || 'medium');
 const isSmall = family === 'small';
 const isMedium = family === 'medium';
 const isXL = family === 'extraLarge';
-const isLarge = family === 'large' || isXL;
+// iPadOS 27's tall extra large gets the large layout.
+const isLarge = family === 'large' || isXL || family === 'extraLargePortrait';
 const isAccessory = family.indexOf('accessory') === 0;
 
 // ─── Colour tokens ───
@@ -118,42 +119,35 @@ function shortName(name) {
 // ─── Sizes ───
 
 /**
- * The widget's size in points for this phone or iPad (Apple's published sizes; the system has the
- * final say, so layouts leave some slack). Used for bars, charts and columns that need a width.
+ * The widget's size in points (Apple's published sizes per screen). Scriptable can't tell a script
+ * its widget's real size, so this is an estimate from the screen, a little under so nothing spills
+ * over the edges. Used for bars, charts and columns that need a width.
  */
 function widgetSize() {
 	const s = Device.screenSize();
 	const w = Math.min(s.width, s.height);
 	const h = Math.max(s.width, s.height);
-	let small = 155;
-	let wide = 329;
-	let tall = 345;
-	if (w >= 428) {
-		small = 170;
-		wide = 364;
-		tall = 382;
-	} else if (w >= 414) {
-		small = 169;
-		wide = 360;
-		tall = 379;
-	} else if (w >= 390) {
-		small = 158;
-		wide = 338;
-		tall = 354;
-	} else if (h <= 667) {
-		small = 148;
-		wide = 321;
-		tall = 324;
-	}
+	// [small, medium/large width, large height, extra large width]
+	let t;
 	if (Device.isPad()) {
-		small = 170;
-		wide = 364;
-		tall = 382;
-	}
-	if (family === 'small') return new Size(small, small);
-	if (family === 'medium') return new Size(wide, small);
-	if (family === 'extraLarge') return new Size(Device.isPad() ? 752 : wide * 2, tall);
-	return new Size(wide, tall);
+		if (w >= 1024) t = [170, 378, 378, 795];
+		else if (w >= 820) t = [155, 342, 342, 715];
+		else if (w >= 810) t = [146, 320, 320, 669];
+		else t = [141, 305, 305, 634];
+	} else if (w >= 428) t = [170, 364, 382];
+	else if (w >= 414) t = [169, 360, 379];
+	else if (w >= 390) t = [158, 338, 354];
+	else if (h <= 667) t = [148, 321, 324];
+	else t = [155, 329, 345];
+	// Slack: Home Screen settings (larger icons, iPad's layout) can make widgets a bit smaller.
+	const slack = 0.97;
+	let size;
+	if (family === 'small') size = [t[0], t[0]];
+	else if (family === 'medium') size = [t[1], t[0]];
+	else if (family === 'extraLarge') size = [t[3] || t[1] * 2, t[2]];
+	else if (family === 'extraLargePortrait') size = [t[2], t[3] || t[2] * 2];
+	else size = [t[1], t[2]];
+	return new Size(Math.floor(size[0] * slack), Math.floor(size[1] * slack));
 }
 const PAD = isXL ? 20 : 16;
 const SIZE = widgetSize();
@@ -530,10 +524,11 @@ function addRing(parent, size, stroke, fraction, hex) {
 }
 
 /**
- * "Updated 2:49 PM" as a refresh button (a pill in the surface's track colour). When the numbers
- * are old it says why, in amber: "Offline · 2:49 PM" (wifi.slash), "Couldn't update · 2:49 PM"
- * (triangle) or "Updated Yesterday 2:49 PM". Tapping it reloads the widget. `iconOnly` for
- * tight spots: a 26 pt circle.
+ * "Updated 2:49 PM" with ↻ as a pill in the surface's track colour; tapping it reloads the
+ * widget. When the numbers are old it says why, in amber: "Offline · 2:49 PM" (wifi.slash),
+ * "Couldn't update · 2:49 PM" (triangle) or "Updated Yesterday 2:49 PM". `iconOnly` for tight
+ * spots: a 26 pt circle. Drawn here and made tappable with setAction (a plain widget button would
+ * draw the system's own capsule); the tap re-runs the script, which loads fresh numbers.
  */
 function addRefresh(parent, result, surface, iconOnly) {
 	const when = result.data ? whenText(result.data.asOf) : '';
@@ -547,38 +542,30 @@ function addRefresh(parent, result, surface, iconOnly) {
 		label = when ? 'Couldn’t update · ' + when : 'Try again';
 	}
 	const warn = !!result.notice || (!!result.data && !isToday(result.data.asOf));
+	const color = warn ? WARN : TEXT;
 	const pill = parent.addStack();
 	pill.backgroundColor = surface.track;
 	pill.cornerRadius = 13;
 	pill.centerAlignContent();
-	// Button titles are plain text in the system colour, so when the stamp must be amber its words
-	// are ordinary text and the button is the ↻ after them.
-	if (iconOnly) {
-		if (icon === 'arrow.clockwise' && !warn) pill.size = new Size(26, 26);
-		else {
-			pill.size = new Size(0, 26);
-			pill.setPadding(0, 7, 0, 7);
-			addSymbol(pill, icon, 12, WARN);
-			pill.addSpacer(3);
-		}
-		pill.addRefreshButton('↻');
-		return pill;
+	if (iconOnly) pill.size = new Size(26, 26);
+	else {
+		pill.size = new Size(0, 26);
+		pill.setPadding(0, 10, 0, 10);
 	}
-	pill.size = new Size(0, 26);
-	pill.setPadding(0, 10, 0, 10);
-	addSymbol(pill, icon, 12, warn ? WARN : TEXT);
-	pill.addSpacer(5);
-	if (warn) {
-		addText(pill, label, Font.semiboldSystemFont(11.5), WARN, 1);
-		pill.addSpacer(6);
-		pill.addRefreshButton('↻');
-	} else pill.addRefreshButton(label);
+	addSymbol(pill, icon, 12, color);
+	if (!iconOnly) {
+		pill.addSpacer(5);
+		addText(pill, label, Font.semiboldSystemFont(11.5), color, 1);
+	}
+	pill.setAction('Refresh, ' + label.charAt(0).toLowerCase() + label.slice(1), { id: 'refresh' });
 	return pill;
 }
 
 /**
  * The chart switch: "This month" | "6 months" on the track colour, the chosen one on the
- * widget's surface. Each segment is a widget button; the script saves the tap (chartView).
+ * widget's surface. Each segment is a stack drawn here and made tappable with setAction (a
+ * plain widget button would draw the system's own capsule); the script saves the tap
+ * (chartView).
  */
 function addViewSwitch(parent, view, surface) {
 	const track = parent.addStack();
@@ -599,7 +586,8 @@ function addViewSwitch(parent, view, surface) {
 		seg.setPadding(0, 9, 0, 9);
 		seg.centerAlignContent();
 		if (on) seg.backgroundColor = surface.background;
-		seg.addButton(options[i][1], { id: options[i][2] });
+		addText(seg, options[i][1], Font.semiboldSystemFont(11.5), on ? TEXT : surface.muted, 1);
+		seg.setAction(options[i][1] + (on ? ', selected' : ''), { id: options[i][2] });
 	}
 	return track;
 }
@@ -834,7 +822,12 @@ function addChartSection(parent, data, view, width, height, surface) {
 	head.centerAlignContent();
 	addViewSwitch(head, view, surface);
 	head.addSpacer();
-	addLegend(head, surface);
+	// The switch and legend need about 270 pt side by side; narrower, the legend goes under it.
+	if (width >= 270) addLegend(head, surface);
+	else {
+		parent.addSpacer(6);
+		addLegend(parent, surface);
+	}
 	parent.addSpacer(8);
 	if (view === 'six') addSixMonths(parent, data, width, height, surface);
 	else addMonthChart(parent, data, width, height, surface);
@@ -1010,6 +1003,7 @@ async function finish(shell, url) {
 	else if (PREVIEW === 'small') await shell.widget.presentSmall();
 	else if (PREVIEW === 'large') await shell.widget.presentLarge();
 	else if (PREVIEW === 'extraLarge') await shell.widget.presentExtraLarge();
+	else if (PREVIEW === 'extraLargePortrait') await shell.widget.presentExtraLargePortrait();
 	else await shell.widget.presentMedium();
 	Script.complete();
 }

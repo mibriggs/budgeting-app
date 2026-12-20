@@ -273,13 +273,14 @@ if (isAccessory) {
 		const row = root.addStack();
 		const left = row.addStack();
 		left.layoutVertically();
-		left.size = new Size(250, height);
+		const leftWidth = Math.round(INNER * 0.38);
+		left.size = new Size(leftWidth, height);
 		addHeader(left, 'Top spending', month);
 		left.addSpacer();
 		const rows = categories(data, 6);
-		const donutSize = Math.min(220, height - 90);
+		const donutSize = Math.min(220, height - 90, leftWidth);
 		const donutRow = left.addStack();
-		donutRow.size = new Size(250, donutSize);
+		donutRow.size = new Size(leftWidth, donutSize);
 		const donut = donutRow.addStack();
 		donut.size = new Size(donutSize, donutSize);
 		donut.layoutVertically();
@@ -308,7 +309,7 @@ if (isAccessory) {
 		addRefresh(left, result, surface, false);
 
 		row.addSpacer(20);
-		const gridWidth = INNER - 250 - 20;
+		const gridWidth = INNER - leftWidth - 20;
 		const grid = row.addStack();
 		grid.layoutVertically();
 		grid.size = new Size(gridWidth, height);
@@ -328,7 +329,7 @@ if (isAccessory) {
 					tile.layoutVertically();
 					tile.cornerRadius = 14;
 					tile.backgroundColor = dynA('#E3E7E4', '#34312D', 0.4);
-					tile.setPadding(10, 12, 10, 12);
+					tile.setPadding(8, 12, 8, 12);
 					if (c.largest) {
 						const top = rows[0];
 						addMuted(tile, 'Largest', 12, surface);
@@ -344,7 +345,9 @@ if (isAccessory) {
 						if (c.url) tile.url = c.url;
 						const head = tile.addStack();
 						head.centerAlignContent();
-						addCategoryBadge(head, c, 26);
+						addCategoryBadge(head, c, 22);
+						head.addSpacer(8);
+						addText(head, shortName(c.name), Font.semiboldSystemFont(13), TEXT, 1);
 						head.addSpacer();
 						addText(
 							head,
@@ -354,7 +357,6 @@ if (isAccessory) {
 							1
 						);
 						tile.addSpacer();
-						addText(tile, shortName(c.name), Font.semiboldSystemFont(13.5), TEXT, 1);
 						addNumber(tile, amount(c.spentCents), 15);
 					}
 					if (j === i) line.addSpacer(10);
