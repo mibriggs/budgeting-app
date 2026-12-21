@@ -1,18 +1,25 @@
-// The three Scriptable scripts offered on Settings → Widget (net, top spending, budget). Each is one paste-able file: a short
+// The Scriptable scripts offered on Settings → Widget (net, top spending, budget, upcoming
+// bills, this week). Each is one paste-able file: a short
 // header with the settings the user may change, then common.js, then the widget's own code.
 // The .js files are plain Scriptable code (not modules), imported here as text.
 
+import bills from './bills.js?raw';
 import budget from './budget.js?raw';
 import common from './common.js?raw';
 import net from './net.js?raw';
 import top from './top.js?raw';
+import week from './week.js?raw';
 
-export type WidgetKind = 'net' | 'top' | 'budget';
+export type WidgetKind = 'net' | 'top' | 'budget' | 'bills' | 'week';
 
+// bills and week aren't on Settings → Widget yet (its SCRIPTS list): they wait until the API's
+// `bills` and `week` are deployed and the widgets have been tried live.
 export const WIDGETS: Record<WidgetKind, { title: string; name: string; body: string }> = {
 	net: { title: 'Net cash flow', name: 'CentJar Net', body: net },
 	top: { title: 'Top spending', name: 'CentJar Top Spending', body: top },
-	budget: { title: 'Budget', name: 'CentJar Budget', body: budget }
+	budget: { title: 'Budget', name: 'CentJar Budget', body: budget },
+	bills: { title: 'Upcoming bills', name: 'CentJar Bills', body: bills },
+	week: { title: 'This week', name: 'CentJar Week', body: week }
 };
 
 /**

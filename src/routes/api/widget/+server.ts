@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { json } from '@sveltejs/kit';
 import { Temporal } from '#lib/dates.ts';
 import { userIdForToken } from '#lib/server/api-token.ts';
@@ -6,12 +6,14 @@ import {
 	dailyIncome,
 	dailySpending,
 	monthlyTotals,
-	spendingByCategory
+	spendingByCategory,
+	upcomingCharges
 } from '#lib/server/budget/dashboard.ts';
 import { listBudgets } from '#lib/server/budget/limits.ts';
-import { generateDueCharges } from '#lib/server/budget/recurring.ts';
+import { UPCOMING_DAYS } from '#lib/dashboard.ts';
+import { generateDueCharges, listRecurring } from '#lib/server/budget/recurring.ts';
 import { db } from '#lib/server/db/index.ts';
-import { user } from '#lib/server/db/schema.ts';
+import { expense, expenseCategory, user } from '#lib/server/db/schema.ts';
 import { sfSymbolFor } from '#lib/server/sf-symbols.ts';
 import type { RequestHandler } from './$types';
 
@@ -54,10 +56,63 @@ export type WidgetResponse = {
 	 */
 	daily: { day: number; earnedCents: number; spentCents: number }[];
 	days: { inMonth: number; elapsed: number };
+	/** For the Upcoming bills widget: recurring expenses due from tomorrow through `days` days. */
+	bills: {
+		days: number;
+		/** Every charge in the window added up. */
+		totalCents: number;
+		/** Soonest first (same day: bigger first), up to 8. */
+		upcoming: WidgetBill[];
+		/** The first charge after the window, only when nothing falls inside it. */
+		nextLater: WidgetBill | null;
+	};
+	/** For the This week widget: the last 7 days, today last. */
+	week: {
+		/** Oldest first; `label` is the short weekday ("Tue"). */
+		days: { date: string; label: string; spentCents: number }[];
+		totalCents: number;
+		today: {
+			/** "Mon 21". */
+			label: string;
+			spentCents: number;
+			count: number;
+			/** Today's purchases in the order they were added, up to 6. */
+			purchases: WidgetPurchase[];
+		};
+	};
 	/** What tapping the widget opens. */
 	url: string;
-	/** Where each widget's tap goes: month overview, spending by category, budgets. */
-	urls: { overview: string; categories: string; budgets: string };
+	/**
+	 * Where each widget's tap goes: month overview, spending by category, budgets, recurring
+	 * bills, this week's transactions.
+	 */
+	urls: { overview: string; categories: string; budgets: string; bills: string; week: string };
+};
+
+type WidgetBill = {
+	id: string;
+	name: string;
+	/** "YYYY-MM-DD". */
+	date: string;
+	/** Days from today: 1 is tomorrow. */
+	daysAway: number;
+	amountCents: number;
+	sfSymbol: string;
+	colorSlot: number | null;
+	paymentMethodName: string | null;
+};
+
+type WidgetPurchase = {
+	id: string;
+	name: string;
+	amountCents: number;
+	/**
+	 * When it was added ("8:12 AM"), as a stand-in for when it was bought; null for charges a
+	 * recurring expense added, whose time means nothing.
+	 */
+	time: string | null;
+	sfSymbol: string;
+	colorSlot: number | null;
 };
 
 type WidgetCategory = {
@@ -83,6 +138,9 @@ const MAX_CATEGORIES = 7;
 const TOP = 3;
 /** Months in the large net widget's chart, this one included. */
 const MONTHS = 6;
+/** Bills and purchases the widgets get at most. */
+const MAX_BILLS = 8;
+const MAX_PURCHASES = 6;
 
 const noStore = { 'cache-control': 'no-store' };
 
@@ -112,13 +170,45 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	// Same as the pages that show spending: add any recurring charge that's due first.
 	await generateDueCharges(userId, today);
 	const firstMonth = start.subtract({ months: MONTHS - 1 });
-	const [totals, spending, budgets, spentByDay, earnedByDay] = await Promise.all([
+	const weekStart = today.subtract({ days: 6 });
+	const [
+		totals,
+		spending,
+		budgets,
+		spentByDay,
+		earnedByDay,
+		weekByDay,
+		recurring,
+		categories,
+		todayRows
+	] = await Promise.all([
 		monthlyTotals(userId, firstMonth, end),
 		spendingByCategory(userId, start, end),
 		listBudgets(userId, start.toPlainYearMonth()),
 		dailySpending(userId, start, today),
-		dailyIncome(userId, start, today)
+		dailyIncome(userId, start, today),
+		dailySpending(userId, weekStart, today),
+		listRecurring(userId),
+		db
+			.select({ id: expenseCategory.id, colorSlot: expenseCategory.colorSlot })
+			.from(expenseCategory)
+			.where(eq(expenseCategory.userId, userId)),
+		db
+			.select({
+				id: expense.id,
+				name: expense.name,
+				amountCents: expense.amountCents,
+				createdAt: expense.createdAt,
+				recurringScheduleId: expense.recurringScheduleId,
+				icon: expenseCategory.icon,
+				colorSlot: expenseCategory.colorSlot
+			})
+			.from(expense)
+			.innerJoin(expenseCategory, eq(expense.categoryId, expenseCategory.id))
+			.where(and(eq(expense.userId, userId), eq(expense.purchaseDate, today)))
+			.orderBy(asc(expense.createdAt))
 	]);
+	const slotById = new Map(categories.map((c) => [c.id, c.colorSlot]));
 	const limitById = new Map(budgets.map((b) => [b.id, b.limitCents]));
 	const categoryUrl = (id: string) =>
 		`${url.origin}/transactions?category=${encodeURIComponent(id)}`;
@@ -201,6 +291,33 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		};
 	});
 
+	// Upcoming bills: recurring expenses only (income isn't a bill).
+	const due = upcomingCharges(
+		recurring.filter((item) => item.kind === 'expense'),
+		today
+	);
+	const widgetBill = (c: (typeof due.charges)[number]): WidgetBill => ({
+		id: c.id,
+		name: c.name,
+		date: c.date.toString(),
+		daysAway: today.until(c.date).days,
+		amountCents: c.amountCents,
+		sfSymbol: sfSymbolFor(c.categoryIcon),
+		colorSlot: c.categoryId ? (slotById.get(c.categoryId) ?? null) : null,
+		paymentMethodName: c.paymentMethodName
+	});
+	const dayLabel = (d: typeof today) => d.toLocaleString('en-US', { weekday: 'short' });
+
+	// This week: the last 7 days, today last.
+	const weekDays = Array.from({ length: 7 }, (_, i) => {
+		const d = weekStart.add({ days: i });
+		return { date: d.toString(), label: dayLabel(d), spentCents: weekByDay.get(d.toString()) ?? 0 };
+	});
+	const purchaseTime = (at: Date) =>
+		Temporal.Instant.fromEpochMilliseconds(at.getTime())
+			.toZonedDateTimeISO(now.timeZoneId)
+			.toLocaleString('en-US', { hour: 'numeric', minute: '2-digit' });
+
 	const body: WidgetResponse = {
 		asOf: now.round('second').toString({ timeZoneName: 'never' }),
 		month,
@@ -214,11 +331,36 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		unbudgeted,
 		daily,
 		days: { inMonth: start.daysInMonth, elapsed: today.day },
+		bills: {
+			days: UPCOMING_DAYS,
+			totalCents: due.charges.reduce((sum, c) => sum + c.amountCents, 0),
+			upcoming: due.charges.slice(0, MAX_BILLS).map(widgetBill),
+			nextLater: due.nextLater ? widgetBill(due.nextLater) : null
+		},
+		week: {
+			days: weekDays,
+			totalCents: weekDays.reduce((sum, d) => sum + d.spentCents, 0),
+			today: {
+				label: `${dayLabel(today)} ${today.day}`,
+				spentCents: weekByDay.get(today.toString()) ?? 0,
+				count: todayRows.length,
+				purchases: todayRows.slice(-MAX_PURCHASES).map((r) => ({
+					id: r.id,
+					name: r.name,
+					amountCents: r.amountCents,
+					time: r.recurringScheduleId ? null : purchaseTime(r.createdAt),
+					sfSymbol: sfSymbolFor(r.icon),
+					colorSlot: r.colorSlot
+				}))
+			}
+		},
 		url: `${url.origin}/`,
 		urls: {
 			overview: `${url.origin}/`,
 			categories: `${url.origin}/transactions`,
-			budgets: `${url.origin}/settings/budgets`
+			budgets: `${url.origin}/settings/budgets`,
+			bills: `${url.origin}/settings/recurring`,
+			week: `${url.origin}/transactions?range=custom&from=${weekStart}&to=${today}`
 		}
 	};
 	return json(body, { headers: noStore });

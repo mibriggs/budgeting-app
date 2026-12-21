@@ -140,7 +140,10 @@ function widgetSize() {
 	const h = Math.max(s.width, s.height);
 	// [small, medium/large width, large height, extra large width]
 	let t;
-	if (Device.isPad()) {
+	// A Mac runs Scriptable as its iPad app, so it says it's an iPad. Mac screens are wider for
+	// their height (about 1.5:1 or more) than any iPad but the mini, which is under 800 pt.
+	if (Device.isPad() && w >= 800 && h / w >= 1.5) t = [170, 364, 382, 752];
+	else if (Device.isPad()) {
 		if (w >= 1024) t = [170, 378, 378, 795];
 		else if (w >= 820) t = [155, 342, 342, 715];
 		else if (w >= 810) t = [146, 320, 320, 669];

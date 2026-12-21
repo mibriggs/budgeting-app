@@ -199,6 +199,8 @@ export type UpcomingCharge = {
 	amountCents: number;
 	/** "Monthly on the 1st", from describeSchedule. */
 	schedule: string;
+	/** Null when the caller didn't pass category ids. */
+	categoryId: string | null;
 	categoryName: string;
 	categoryIcon: string | null;
 	paymentMethodKind: PaymentMethodKind | null;
@@ -209,7 +211,7 @@ export type UpcomingCharge = {
 type RecurringLike = {
 	name: string;
 	amountCents: number;
-	category: { name: string; icon: string | null };
+	category: { id?: string; name: string; icon: string | null };
 	endDate: PlainDate | null;
 	paused: boolean;
 	paymentMethod: { kind: PaymentMethodKind; name: string } | null;
@@ -237,6 +239,7 @@ export function upcomingCharges(
 			name: item.name,
 			amountCents: item.amountCents,
 			schedule: describeSchedule(item.cadences),
+			categoryId: item.category.id ?? null,
 			categoryName: item.category.name,
 			categoryIcon: item.category.icon,
 			paymentMethodKind: item.paymentMethod?.kind ?? null,
