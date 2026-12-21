@@ -47,11 +47,20 @@ function addHeader(parent, title, week) {
 	return head;
 }
 
+// Heights of the rows under and over the bars: each a little taller than its text, so iOS
+// doesn't run out of room and cut it to "…".
+const AMOUNT_ROW = 13;
+const LABEL_ROW = 14;
+
 /**
- * Seven bars, `width` wide, bars up to `height` tall, 5 pt apart (3 when narrow, so the day
- * names fit), at most 18 pt wide. `amounts`
- * puts each day's whole dollars over its bar; `labels` puts the day's name under it. Today (the
- * last) is red, with its name and amount in bold.
+ * Seven bars, `width` wide, bars up to `height` tall (amount included), 5 pt apart (3 when
+ * narrow, so the day names fit), at most 18 pt wide. `amounts` puts each day's whole dollars
+ * over its bar; `labels` puts the day's name under it, adding LABEL_ROW + 3 to the height. Today
+ * (the last) is red, with its name and amount in bold.
+ *
+ * Built from fixed-size rows with nothing but the text or bar in them, which a stack with a set
+ * size centres. No flexible spacers: iOS keeps about 8 pt for each, which in a column this narrow
+ * cut the text to "…" (seen on the Bills widget's date tiles).
  */
 function addWeekBars(parent, week, width, height, amounts, labels) {
 	const days = week.days;
@@ -60,24 +69,22 @@ function addWeekBars(parent, week, width, height, amounts, labels) {
 	const gap = width < 200 ? 3 : 5;
 	const col = Math.floor((width - gap * (days.length - 1)) / days.length);
 	const barWidth = Math.min(18, col);
-	// Room for the amount (about 12 pt) and its 3 pt gap.
-	const room = amounts ? height - 15 : height;
+	const room = amounts ? height - AMOUNT_ROW - 3 : height;
 	const chart = parent.addStack();
-	chart.size = new Size(width, 0);
-	chart.bottomAlignContent();
+	chart.size = new Size(width, height + (labels ? LABEL_ROW + 3 : 0));
 	for (let i = 0; i < days.length; i++) {
 		const isToday = i === days.length - 1;
+		const barHeight = Math.max(4, Math.round((days[i].spentCents / most) * room));
 		const column = chart.addStack();
 		column.layoutVertically();
-		column.size = new Size(col, 0);
-		const area = column.addStack();
-		area.layoutVertically();
-		area.size = new Size(col, height);
-		area.addSpacer();
+		column.size = new Size(col, height + (labels ? LABEL_ROW + 3 : 0));
+		// A fixed spacer puts the bar on the baseline.
+		const above = room - barHeight;
+		if (above > 0) column.addSpacer(above);
 		if (amounts) {
-			const a = area.addStack();
-			a.size = new Size(col, 0);
-			a.addSpacer();
+			const a = column.addStack();
+			a.size = new Size(col, AMOUNT_ROW);
+			a.centerAlignContent();
 			const t = addText(
 				a,
 				whole(days[i].spentCents),
@@ -86,22 +93,19 @@ function addWeekBars(parent, week, width, height, amounts, labels) {
 				1
 			);
 			t.minimumScaleFactor = 0.6;
-			a.addSpacer();
-			area.addSpacer(3);
+			column.addSpacer(3);
 		}
-		const b = area.addStack();
-		b.size = new Size(col, 0);
-		b.addSpacer();
+		const b = column.addStack();
+		b.size = new Size(col, barHeight);
 		const bar = b.addStack();
-		bar.size = new Size(barWidth, Math.max(4, Math.round((days[i].spentCents / most) * room)));
+		bar.size = new Size(barWidth, barHeight);
 		bar.cornerRadius = 3;
 		bar.backgroundColor = isToday ? RED : BAR;
-		b.addSpacer();
 		if (labels) {
 			column.addSpacer(3);
 			const l = column.addStack();
-			l.size = new Size(col, 0);
-			l.addSpacer();
+			l.size = new Size(col, LABEL_ROW);
+			l.centerAlignContent();
 			const t = addText(
 				l,
 				days[i].label,
@@ -110,7 +114,6 @@ function addWeekBars(parent, week, width, height, amounts, labels) {
 				1
 			);
 			t.minimumScaleFactor = 0.7;
-			l.addSpacer();
 		}
 		if (i < days.length - 1) chart.addSpacer(gap);
 	}
@@ -274,9 +277,9 @@ if (isAccessory) {
 		const chart = row.addStack();
 		chart.layoutVertically();
 		chart.size = new Size(chartWidth, body);
-		chart.addSpacer();
-		// The day names take about 16 pt under the bars.
-		addWeekBars(chart, week, chartWidth, body - 16, true, true);
+		// The bars fill the column exactly; the day names take LABEL_ROW + 3 under them. No spacer
+		// above: a flexible one keeps about 8 pt and would push the chart past the bottom.
+		addWeekBars(chart, week, chartWidth, body - LABEL_ROW - 3, true, true);
 		row.addSpacer(24);
 		addSeparator(row, body, true);
 		row.addSpacer(20);

@@ -58,29 +58,28 @@ function addTile(parent, bill, size) {
 	tile.size = new Size(size, size);
 	tile.cornerRadius = 8;
 	tile.backgroundColor = surface.track;
+	// One fixed-size row per line, with no spacers and no padding: a stack with a set size
+	// centres what's in it (checked on a phone). Spacers made it worse: iOS keeps about 8 pt for
+	// each, which in a small tile cut "DEC" to "D…".
 	tile.layoutVertically();
-	tile.centerAlignContent();
-	const m = tile.addStack();
-	m.addSpacer();
-	addText(
-		m,
-		MONTHS_SHORT[Number(bill.date.slice(5, 7)) - 1],
-		Font.boldSystemFont(8),
-		TILE_MONTH,
-		1
-	);
-	m.addSpacer();
-	tile.addSpacer(1);
-	const d = tile.addStack();
-	d.addSpacer();
-	addText(
-		d,
-		String(Number(bill.date.slice(8, 10))),
-		Font.boldRoundedSystemFont(size >= 30 ? 13 : 11),
-		TEXT,
-		1
-	);
-	d.addSpacer();
+	const small = size < 26;
+	const monthSize = small ? 7 : 8;
+	const daySize = size >= 30 ? 13 : small ? 10 : 11;
+	const lines = [
+		[
+			MONTHS_SHORT[Number(bill.date.slice(5, 7)) - 1],
+			Font.boldSystemFont(monthSize),
+			TILE_MONTH,
+			monthSize + 2
+		],
+		[String(Number(bill.date.slice(8, 10))), Font.boldRoundedSystemFont(daySize), TEXT, daySize + 3]
+	];
+	for (let i = 0; i < lines.length; i++) {
+		const line = tile.addStack();
+		line.size = new Size(size, lines[i][3]);
+		line.centerAlignContent();
+		addText(line, lines[i][0], lines[i][1], lines[i][2], 1).minimumScaleFactor = 0.8;
+	}
 	return tile;
 }
 /**
@@ -201,11 +200,12 @@ if (isAccessory) {
 		else {
 			root.addSpacer();
 			const count = Math.min(list.length, 3);
-			// Short widgets (iPhone SE) get smaller tiles so three rows fit.
-			const tile = height < 116 ? 24 : 26;
+			// Most phones' medium widgets are a few points shorter than three 26 pt rows need (seen
+			// on an iPhone 12 Pro), so they get 24 pt tiles 5 pt apart; the taller ones keep 26 and 6.
+			const tight = height < 130;
 			for (let i = 0; i < count; i++) {
-				addBillRow(root, list[i], INNER, tile, null);
-				if (i < count - 1) root.addSpacer(6);
+				addBillRow(root, list[i], INNER, tight ? 24 : 26, null);
+				if (i < count - 1) root.addSpacer(tight ? 5 : 6);
 			}
 		}
 	} else if (!isXL) {
@@ -237,6 +237,10 @@ if (isAccessory) {
 				else laterCount++;
 			}
 			const shown = list.slice(0, soonCount + laterCount);
+			// Room left under the rows goes into the gaps between them (up to 16 pt each), not all
+			// at the bottom. 90% of it, since the real widget can be a little shorter than SIZE.
+			const gaps = Math.max(0, soonCount - 1) + Math.max(0, laterCount - 1);
+			const rowGap = gaps > 0 ? Math.min(16, 5 + Math.floor(((height - used) * 0.9) / gaps)) : 5;
 			const soon = shown.filter(function (b) {
 				return b.daysAway <= 7;
 			});
@@ -249,7 +253,7 @@ if (isAccessory) {
 				root.addSpacer(6);
 				for (let i = 0; i < soon.length; i++) {
 					addBillRow(root, soon[i], INNER, 30, subText(soon[i]));
-					if (i < soon.length - 1) root.addSpacer(5);
+					if (i < soon.length - 1) root.addSpacer(rowGap);
 				}
 			}
 			if (later.length > 0) {
@@ -262,7 +266,7 @@ if (isAccessory) {
 				root.addSpacer(6);
 				for (let i = 0; i < later.length; i++) {
 					addBillRow(root, later[i], INNER, 26, null);
-					if (i < later.length - 1) root.addSpacer(5);
+					if (i < later.length - 1) root.addSpacer(rowGap);
 				}
 			}
 			root.addSpacer();
