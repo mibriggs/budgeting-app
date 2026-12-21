@@ -12,8 +12,6 @@ import week from './week.js?raw';
 
 export type WidgetKind = 'net' | 'top' | 'budget' | 'bills' | 'week';
 
-// bills and week aren't on Settings → Widget yet (its SCRIPTS list): they wait until the API's
-// `bills` and `week` are deployed and the widgets have been tried live.
 export const WIDGETS: Record<WidgetKind, { title: string; name: string; body: string }> = {
 	net: { title: 'Net cash flow', name: 'CentJar Net', body: net },
 	top: { title: 'Top spending', name: 'CentJar Top Spending', body: top },

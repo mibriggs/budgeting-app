@@ -1,7 +1,8 @@
 <!--
 	Settings → Widget. Tokens for the Home Screen widget (Scriptable): make one, copy it once,
 	revoke ones you don't use. A token can only read this month's numbers from /api/widget.
-	Below: setup steps and the three scripts (net cash flow, top spending, budget) to copy into
+	Below: setup steps and the five scripts (net cash flow, top spending, budget, upcoming bills,
+	this week) to copy into
 	Scriptable;
 	right after making a token, the copied script already has it filled in.
 -->
@@ -13,6 +14,8 @@
 	import TrendingUp from '@lucide/svelte/icons/trending-up';
 	import ChartBar from '@lucide/svelte/icons/chart-bar';
 	import ChartPie from '@lucide/svelte/icons/chart-pie';
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import { toast } from 'svelte-sonner';
 	import { enhance } from '$app/forms';
 	import { TOKEN_NAME_MAX } from '#lib/token-limits.ts';
@@ -54,6 +57,16 @@
 			kind: 'budget',
 			icon: ChartPie,
 			about: 'How much of this month’s budget is used, in rings, with your top categories.'
+		},
+		{
+			kind: 'bills',
+			icon: CalendarClock,
+			about: 'Recurring bills due in the next 30 days, soonest first, with the total.'
+		},
+		{
+			kind: 'week',
+			icon: CalendarDays,
+			about: 'What you spent today, the last 7 days as bars, and today’s purchases.'
 		}
 	];
 
