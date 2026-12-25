@@ -66,7 +66,7 @@
 		{
 			kind: 'week',
 			icon: CalendarDays,
-			about: 'What you spent today, the last 7 days as bars, and today’s purchases.'
+			about: 'What you spent today, this week (Sunday to Saturday) as bars, and today’s purchases.'
 		}
 	];
 

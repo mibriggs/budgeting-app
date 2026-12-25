@@ -310,8 +310,14 @@ if (isAccessory) {
 			const later = list.filter(function (b) {
 				return b.daysAway > 7;
 			});
-			// Rows of 38 pt under the label.
-			const fit = Math.max(1, Math.floor((body - 22 + 8) / 38));
+			// Too many rows push the label off the top, so count what iOS really uses: 22 pt for the
+			// label and its gap, 33 a row (two lines of text, taller than the 30 pt tile) and about 8
+			// for the flexible spacer at the bottom. Rows are 8 pt apart, down to 5 to fit one more.
+			const rowsRoom = body - 22 - 8;
+			const fit = Math.max(1, Math.floor((rowsRoom + 5) / (33 + 5)));
+			// The same gap in both columns, so their rows line up.
+			const most = Math.min(fit, Math.max(soon.length, later.length));
+			const rowGap = most > 1 ? Math.min(8, Math.floor((rowsRoom - most * 33) / (most - 1))) : 8;
 			const columns = [
 				['This week', soon, 'Nothing due this week'],
 				['Later', later, 'Nothing else in ' + bills.days + ' days']
@@ -329,7 +335,7 @@ if (isAccessory) {
 				if (rows.length === 0) addMuted(col, columns[c][2], 12, surface);
 				for (let i = 0; i < rows.length && i < fit; i++) {
 					addBillRow(col, rows[i], colWidth, 30, subText(rows[i], true));
-					if (i < Math.min(rows.length, fit) - 1) col.addSpacer(8);
+					if (i < Math.min(rows.length, fit) - 1) col.addSpacer(rowGap);
 				}
 				col.addSpacer();
 			}

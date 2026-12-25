@@ -1,5 +1,6 @@
 // ─── This week widget ───
-// What was spent today, over a bar chart of the last 7 days (today last, in red). Small shows
+// What was spent today, over a bar chart of this week, Sunday to Saturday (today in red, the days
+// still to come as faint stubs). Small shows
 // today and the bars; medium adds the week's total and day names; large adds each day's amount
 // and today's purchases; iPad's and the Mac's extra large put a tall chart between today's total
 // and today's purchases. The Lock Screen sizes show today and the week in the system tint.
@@ -12,22 +13,38 @@ const root = shell.root;
 
 // Past days' bars: the muted colour at 35%.
 const BAR = Color.dynamic(new Color('#5A625C', 0.35), new Color('#ADA69D', 0.35));
+// Days still to come: a stub fainter than a past day with nothing spent.
+const BAR_AHEAD = Color.dynamic(new Color('#5A625C', 0.15), new Color('#ADA69D', 0.15));
 
-/** Older servers send no `week`: worked out as an empty week ending on `asOf`. */
+/** Older servers send no `week`: worked out as an empty week around `asOf`. */
 function weekOf(data) {
 	if (data.week) return data.week;
 	const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 	const end = new Date(data.asOf.slice(0, 10) + 'T12:00:00');
+	const now = end.getDay();
 	const days = [];
-	for (let i = 6; i >= 0; i--) {
-		const d = new Date(end.getTime() - i * 86400000);
-		days.push({ date: '', label: names[d.getDay()], spentCents: 0 });
-	}
+	for (let i = 0; i < 7; i++)
+		days.push({ date: i === now ? 'today' : '', label: names[i], spentCents: 0 });
 	return {
 		days: days,
 		totalCents: 0,
-		today: { label: days[6].label + ' ' + end.getDate(), spentCents: 0, count: 0, purchases: [] }
+		today: {
+			date: 'today',
+			label: names[now] + ' ' + end.getDate(),
+			spentCents: 0,
+			count: 0,
+			purchases: []
+		}
 	};
+}
+/**
+ * Which of the week's days is today. Numbers saved before the week ran Sunday to Saturday have no
+ * `today.date`: there, today is the last day.
+ */
+function todayIndex(week) {
+	for (let i = 0; i < week.days.length; i++)
+		if (week.today.date && week.days[i].date === week.today.date) return i;
+	return week.days.length - 1;
 }
 function purchasesText(count, suffix) {
 	if (count === 0) return 'No purchases' + (suffix ? ' ' + suffix : '');
@@ -56,7 +73,7 @@ const LABEL_ROW = 14;
  * Seven bars, `width` wide, bars up to `height` tall (amount included), 5 pt apart (3 when
  * narrow, so the day names fit), at most 18 pt wide. `amounts` puts each day's whole dollars
  * over its bar; `labels` puts the day's name under it, adding LABEL_ROW + 3 to the height. Today
- * (the last) is red, with its name and amount in bold.
+ * is red, with its name and amount in bold; days after it are faint stubs with no amount.
  *
  * Built from fixed-size rows with nothing but the text or bar in them, which a stack with a set
  * size centres. No flexible spacers: iOS keeps about 8 pt for each, which in a column this narrow
@@ -64,6 +81,7 @@ const LABEL_ROW = 14;
  */
 function addWeekBars(parent, week, width, height, amounts, labels) {
 	const days = week.days;
+	const now = todayIndex(week);
 	let most = 1;
 	for (let i = 0; i < days.length; i++) most = Math.max(most, days[i].spentCents);
 	const gap = width < 200 ? 3 : 5;
@@ -73,7 +91,8 @@ function addWeekBars(parent, week, width, height, amounts, labels) {
 	const chart = parent.addStack();
 	chart.size = new Size(width, height + (labels ? LABEL_ROW + 3 : 0));
 	for (let i = 0; i < days.length; i++) {
-		const isToday = i === days.length - 1;
+		const isToday = i === now;
+		const isAhead = i > now;
 		const barHeight = Math.max(4, Math.round((days[i].spentCents / most) * room));
 		const column = chart.addStack();
 		column.layoutVertically();
@@ -85,14 +104,16 @@ function addWeekBars(parent, week, width, height, amounts, labels) {
 			const a = column.addStack();
 			a.size = new Size(col, AMOUNT_ROW);
 			a.centerAlignContent();
-			const t = addText(
-				a,
-				whole(days[i].spentCents),
-				isToday ? Font.boldSystemFont(10) : Font.mediumSystemFont(10),
-				isToday ? TEXT : surface.muted,
-				1
-			);
-			t.minimumScaleFactor = 0.6;
+			if (!isAhead) {
+				const t = addText(
+					a,
+					whole(days[i].spentCents),
+					isToday ? Font.boldSystemFont(10) : Font.mediumSystemFont(10),
+					isToday ? TEXT : surface.muted,
+					1
+				);
+				t.minimumScaleFactor = 0.6;
+			}
 			column.addSpacer(3);
 		}
 		const b = column.addStack();
@@ -100,7 +121,7 @@ function addWeekBars(parent, week, width, height, amounts, labels) {
 		const bar = b.addStack();
 		bar.size = new Size(barWidth, barHeight);
 		bar.cornerRadius = 3;
-		bar.backgroundColor = isToday ? RED : BAR;
+		bar.backgroundColor = isToday ? RED : isAhead ? BAR_AHEAD : BAR;
 		if (labels) {
 			column.addSpacer(3);
 			const l = column.addStack();
@@ -269,7 +290,7 @@ if (isAccessory) {
 		left.addSpacer(3);
 		addMuted(
 			left,
-			'this week · about ' + whole(week.totalCents / 7) + ' a day',
+			'this week · about ' + whole(week.totalCents / (todayIndex(week) + 1)) + ' a day',
 			12,
 			surface
 		).minimumScaleFactor = 0.8;

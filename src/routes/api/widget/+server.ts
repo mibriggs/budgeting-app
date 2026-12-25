@@ -66,12 +66,15 @@ export type WidgetResponse = {
 		/** The first charge after the window, only when nothing falls inside it. */
 		nextLater: WidgetBill | null;
 	};
-	/** For the This week widget: the last 7 days, today last. */
+	/** For the This week widget: this calendar week, Sunday to Saturday. */
 	week: {
-		/** Oldest first; `label` is the short weekday ("Tue"). */
+		/** Sunday first; `label` is the short weekday ("Tue"). Days after today are 0. */
 		days: { date: string; label: string; spentCents: number }[];
+		/** Sunday through today. */
 		totalCents: number;
 		today: {
+			/** "YYYY-MM-DD": which of `days` is today. */
+			date: string;
 			/** "Mon 21". */
 			label: string;
 			spentCents: number;
@@ -170,7 +173,8 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	// Same as the pages that show spending: add any recurring charge that's due first.
 	await generateDueCharges(userId, today);
 	const firstMonth = start.subtract({ months: MONTHS - 1 });
-	const weekStart = today.subtract({ days: 6 });
+	// The Sunday on or before today (Temporal counts Monday as 1 and Sunday as 7).
+	const weekStart = today.subtract({ days: today.dayOfWeek % 7 });
 	const [
 		totals,
 		spending,
@@ -308,7 +312,7 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	});
 	const dayLabel = (d: typeof today) => d.toLocaleString('en-US', { weekday: 'short' });
 
-	// This week: the last 7 days, today last.
+	// This week, Sunday to Saturday. Spending was read up to today, so later days are 0.
 	const weekDays = Array.from({ length: 7 }, (_, i) => {
 		const d = weekStart.add({ days: i });
 		return { date: d.toString(), label: dayLabel(d), spentCents: weekByDay.get(d.toString()) ?? 0 };
@@ -341,6 +345,7 @@ export const GET: RequestHandler = async ({ request, url }) => {
 			days: weekDays,
 			totalCents: weekDays.reduce((sum, d) => sum + d.spentCents, 0),
 			today: {
+				date: today.toString(),
 				label: `${dayLabel(today)} ${today.day}`,
 				spentCents: weekByDay.get(today.toString()) ?? 0,
 				count: todayRows.length,
